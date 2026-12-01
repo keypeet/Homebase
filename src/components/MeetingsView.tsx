@@ -33,6 +33,7 @@ import {
   X
 } from 'lucide-react';
 import {
+  apiConfirmInboxMeeting,
   apiCreateMeeting,
   apiCreateVoiceprint,
   apiDeleteMeeting,
@@ -46,6 +47,7 @@ import {
   apiListVoiceprints,
   apiRenameMeetingSpeaker,
   apiRerunKeyframeOcr,
+  apiScanWatchFolder,
   apiSummarizeMeeting,
   apiUpdateMeeting,
   apiUpdateMeetingTranscript,
@@ -125,6 +127,9 @@ export function MeetingsView({ onNotice }: MeetingsViewProps) {
   const [glossaryDraft, setGlossaryDraft] = useState('');
   const [savingGlossary, setSavingGlossary] = useState(false);
   const [summarizing, setSummarizing] = useState(false);
+  const [scanningWatch, setScanningWatch] = useState(false);
+  const [confirmingInbox, setConfirmingInbox] = useState(false);
+  const [inboxTargetSlug, setInboxTargetSlug] = useState('');
   const videoRef = useRef<HTMLVideoElement>(null);
 
   // Modals
@@ -348,15 +353,58 @@ export function MeetingsView({ onNotice }: MeetingsViewProps) {
     }
   };
 
+  const handleScanWatchFolder = async () => {
+    if (scanningWatch) return;
+    setScanningWatch(true);
+    try {
+      const res = await apiScanWatchFolder();
+      await loadMeetings();
+      if (res.warning) {
+        onNotice(res.warning);
+      } else if (res.ingested.length > 0 || res.broken.length > 0) {
+        onNotice(
+          `พบไฟล์ใหม่ ${res.ingested.length} รายการ${res.broken.length ? ` (เสีย ${res.broken.length})` : ''}`
+        );
+      } else {
+        onNotice('ไม่พบไฟล์อัดใหม่ในโฟลเดอร์');
+      }
+    } catch {
+      onNotice('สแกนโฟลเดอร์อัดไม่สำเร็จ');
+    } finally {
+      setScanningWatch(false);
+    }
+  };
+
   // ---------- Level 2: Detail View ----------
   if (selectedMeeting) {
     const keyframes = selectedMeeting.keyframes || [];
     const hasSlides = keyframes.length > 0;
     const hasVideo = !!selectedMeeting.videoPath;
+    const visibleProjects = projects.filter((p) => !p.hidden);
+    const effectiveInboxSlug = inboxTargetSlug || visibleProjects[0]?.slug || '';
     const projectSlug = selectedMeeting.scope.startsWith('project:')
       ? selectedMeeting.scope.slice('project:'.length)
       : null;
     const currentProject = projectSlug ? projects.find((p) => p.slug === projectSlug) : undefined;
+
+    const handleConfirmInbox = async (targetScope: string) => {
+      if (confirmingInbox) return;
+      setConfirmingInbox(true);
+      try {
+        const res = await apiConfirmInboxMeeting(selectedMeeting.id, targetScope);
+        setSelectedMeeting(res.meeting);
+        void loadMeetings();
+        onNotice(
+          targetScope === 'general'
+            ? 'ย้ายเข้าทั่วไป (General) แล้ว'
+            : 'ยืนยันย้ายเข้าโปรเจคแล้ว'
+        );
+      } catch {
+        onNotice('ยืนยันย้ายไฟล์อัดไม่สำเร็จ');
+      } finally {
+        setConfirmingInbox(false);
+      }
+    };
 
     const handleFixTerms = async () => {
       if (fixingTerms) return;
@@ -536,21 +584,40 @@ export function MeetingsView({ onNotice }: MeetingsViewProps) {
             <div>
               <strong>ไฟล์อัดใหม่รอยืนยัน ({selectedMeeting.id})</strong>
               <div className="muted" style={{ fontSize: 12.5 }}>
-                หลักฐานจากไฟล์ใน <code>general/meetings/inbox/</code> — เลือกปลายทางใน Phase 2.5
+                หลักฐานจากไฟล์ใน <code>general/meetings/inbox/</code> — เลือกปลายทางแล้วกดยืนยันเพื่อย้าย
               </div>
             </div>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className="v5-btn primary"
-                onClick={() => onNotice('ยืนยันย้ายเข้าโปรเจค (พร้อมเชื่อม pipeline Phase 2.5)')}
-              >
-                ยืนยันเข้าโปรเจค
-              </button>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              {visibleProjects.length > 0 && (
+                <>
+                  <select
+                    className="settings-input"
+                    style={{ height: 32, minWidth: 160 }}
+                    aria-label="เลือกโปรเจคปลายทาง"
+                    value={effectiveInboxSlug}
+                    onChange={(e) => setInboxTargetSlug(e.target.value)}
+                  >
+                    {visibleProjects.map((p) => (
+                      <option key={p.slug} value={p.slug}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="v5-btn primary"
+                    disabled={confirmingInbox || !effectiveInboxSlug}
+                    onClick={() => void handleConfirmInbox(`project:${effectiveInboxSlug}`)}
+                  >
+                    {confirmingInbox ? 'กำลังย้าย…' : 'ยืนยันเข้าโปรเจค'}
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 className="v5-btn"
-                onClick={() => onNotice('ยืนยันเข้าทั่วไป (General)')}
+                disabled={confirmingInbox}
+                onClick={() => void handleConfirmInbox('general')}
               >
                 เก็บในทั่วไป
               </button>
@@ -1195,6 +1262,15 @@ export function MeetingsView({ onNotice }: MeetingsViewProps) {
           </div>
 
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="v5-btn"
+              disabled={scanningWatch}
+              onClick={() => void handleScanWatchFolder()}
+              title="สแกนไฟล์อัดใหม่ในโฟลเดอร์อัดเข้ากล่องรับ (inbox)"
+            >
+              <RefreshCw size={14} /> {scanningWatch ? 'กำลังสแกน…' : 'สแกนโฟลเดอร์อัด'}
+            </button>
             <button type="button" className="v5-btn" onClick={() => setVoiceModalOpen(true)}>
               <Mic size={14} /> คลังเสียง ({voiceprints.length})
             </button>

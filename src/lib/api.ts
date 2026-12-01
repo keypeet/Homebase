@@ -838,6 +838,25 @@ export function apiSummarizeMeeting(
   );
 }
 
+export function apiScanWatchFolder(): Promise<{
+  ingested: MeetingRecord[];
+  broken: MeetingRecord[];
+  skipped: number;
+  warning: string | null;
+}> {
+  return requestJson('/api/meetings/watch/scan', { method: 'POST' });
+}
+
+export function apiConfirmInboxMeeting(
+  meetingId: string,
+  targetScope: string
+): Promise<{ meeting: MeetingRecord; confirmedBy: string }> {
+  return requestJson(
+    `/api/meetings/${encodeURIComponent(meetingId)}/confirm`,
+    jsonInit('POST', { targetScope })
+  );
+}
+
 export function apiNameMeetingSpeaker(
   meetingId: string,
   speakerId: string,

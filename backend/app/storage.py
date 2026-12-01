@@ -17,7 +17,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from . import asr, db, diarize, ocr, privacy, summarize, terms, voiceprint
+from . import asr, db, diarize, ocr, privacy, summarize, terms, voiceprint, watcher
 
 NOTE_EXT = ".md"
 HISTORY_DIR = ".history"
@@ -33,7 +33,7 @@ RESERVED_MEETING_DIRS = {"inbox", "broken"}
 CAPTURES_SUBDIR = "captures"
 DIARIZATION_FILE = "diarization.json"
 ASR_FILE = "asr.json"
-VIDEO_EXTS = {".mp4", ".m4v", ".webm", ".mov"}
+VIDEO_EXTS = {".mp4", ".m4v", ".webm", ".mov", ".mkv"}
 MEDIA_LIST_LIMIT = 300
 PNG_SIGNATURE = b"\x89PNG"
 MEDIA_LIST_MAX_DEPTH = 2
@@ -1095,6 +1095,10 @@ class WorkspaceStorage:
             candidate = sdir / MEETINGS_SUBDIR / safe_id
             if candidate.is_dir() and (candidate / "meeting.json").is_file():
                 return sc, candidate
+        for bucket_name in ("inbox", "broken"):
+            candidate = self.general_root / MEETINGS_SUBDIR / bucket_name / safe_id
+            if candidate.is_dir() and (candidate / "meeting.json").is_file():
+                return "general", candidate
         raise FileNotFoundError(f"Meeting not found: {meeting_id}")
 
     def _load_meeting_summary_record(self, scope: str, meeting_dir: Path) -> dict | None:
@@ -1235,6 +1239,10 @@ class WorkspaceStorage:
         meta = self._load_meeting_summary_record(scope, mdir)
         if not meta:
             raise FileNotFoundError(meeting_id)
+        if mdir.parent.name in RESERVED_MEETING_DIRS and mdir.parent.parent == (
+            self.general_root / MEETINGS_SUBDIR
+        ):
+            meta["bucket"] = mdir.parent.name
         transcript = _read_json(mdir / "transcript.json", {"segments": []})
         segments = transcript.get("segments", []) if isinstance(transcript, dict) else []
         return {**meta, "segments": self._name_segment_speakers(mdir, segments)}
@@ -1320,15 +1328,84 @@ class WorkspaceStorage:
         if not raw_path:
             raise ValueError("Empty media path")
         candidate = Path(raw_path).expanduser().resolve()
+        allowed = False
         try:
             candidate.relative_to(self.media_root())
-        except ValueError as exc:
-            raise ValueError("Video is outside the recording folder") from exc
+            allowed = True
+        except ValueError:
+            pass
+        if not allowed:
+            gen_meetings = (self.general_root / MEETINGS_SUBDIR).resolve()
+            proj_root = self.projects_root.resolve()
+            try:
+                candidate.relative_to(gen_meetings)
+                allowed = True
+            except ValueError:
+                try:
+                    rel = candidate.relative_to(proj_root)
+                    if len(rel.parts) >= 3 and rel.parts[1] == MEETINGS_SUBDIR:
+                        allowed = True
+                except ValueError:
+                    pass
+        if not allowed:
+            raise ValueError("Video is outside the recording folder")
         if candidate.suffix.lower() not in VIDEO_EXTS:
             raise ValueError("Unsupported video type")
         if not candidate.is_file():
             raise FileNotFoundError(raw_path)
         return candidate
+
+    def scan_watch_folder(
+        self,
+        *,
+        min_age_sec: float = watcher.DEFAULT_MIN_AGE_SEC,
+        min_free_bytes: int = watcher.MIN_FREE_BYTES,
+    ) -> dict:
+        with self._op_lock:
+            return watcher.scan_watch_folder(
+                self.media_root(),
+                self.general_root / MEETINGS_SUBDIR / "inbox",
+                self.general_root / MEETINGS_SUBDIR / "broken",
+                min_age_sec=min_age_sec,
+                min_free_bytes=min_free_bytes,
+                video_exts=VIDEO_EXTS,
+            )
+
+    def confirm_inbox_meeting(self, meeting_id: str, target_scope: str) -> dict:
+        with self._op_lock:
+            _, mdir = self._find_meeting_dir(meeting_id)
+            inbox_root = (self.general_root / MEETINGS_SUBDIR / "inbox").resolve()
+            if mdir.resolve().parent != inbox_root:
+                raise ValueError("Meeting is not in inbox")
+            norm_target = self._normalize_scope(target_scope)
+            target_sdir = self._scope_dir(norm_target)
+            if norm_target != "general" and not target_sdir.is_dir():
+                self._create_project_unlocked(norm_target[len("project:") :])
+            meetings_parent = target_sdir / MEETINGS_SUBDIR
+            meetings_parent.mkdir(parents=True, exist_ok=True)
+            target_mdir = watcher._unique_dir(meetings_parent, mdir.name)
+            old_resolved = mdir.resolve()
+            shutil.move(str(mdir), str(target_mdir))
+            final_id = target_mdir.name
+            meta = self._load_meeting_summary_record(norm_target, target_mdir)
+            if meta:
+                meta["id"] = final_id
+                meta["scope"] = norm_target
+                meta.pop("bucket", None)
+                meta["status"] = "ready"
+                meta["confirmedBy"] = "user"
+                now_ms = _now_ms()
+                meta["confirmedAt"] = now_ms
+                meta["updatedAt"] = now_ms
+                raw_video = str(meta.get("videoPath") or "").strip()
+                if raw_video:
+                    try:
+                        rel = Path(raw_video).resolve().relative_to(old_resolved)
+                        meta["videoPath"] = str((target_mdir / rel).resolve())
+                    except ValueError:
+                        pass
+                _atomic_write_json(target_mdir / "meeting.json", meta)
+            return {"meeting": self.get_meeting(final_id), "confirmedBy": "user"}
 
     def list_media_files(self) -> dict:
         root = self.media_root()

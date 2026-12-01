@@ -146,6 +146,10 @@ class SummarizeMeetingBody(BaseModel):
     effort: str | None = None
 
 
+class ConfirmInboxBody(BaseModel):
+    targetScope: str = "general"
+
+
 class NameSpeakerBody(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     remember: bool = False
@@ -513,6 +517,20 @@ def create_app(data_root: Path | None = None) -> FastAPI:
     def create_meeting(payload: dict) -> dict:
         try:
             return storage.create_meeting(payload)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/meetings/watch/scan")
+    def scan_watch_folder() -> dict:
+        return storage.scan_watch_folder()
+
+    @app.post("/api/meetings/{meeting_id}/confirm")
+    def confirm_inbox_meeting(meeting_id: str, body: ConfirmInboxBody | None = None) -> dict:
+        target_scope = body.targetScope if body else "general"
+        try:
+            return storage.confirm_inbox_meeting(meeting_id, target_scope)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="Meeting not found") from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
