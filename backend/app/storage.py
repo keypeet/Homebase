@@ -17,7 +17,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from . import asr, db, diarize, ocr, privacy, voiceprint
+from . import asr, db, diarize, ocr, privacy, terms, voiceprint
 
 NOTE_EXT = ".md"
 HISTORY_DIR = ".history"
@@ -1613,10 +1613,13 @@ class WorkspaceStorage:
                 result["finishedAt"] = _now_ms()
                 with self._op_lock:
                     try:
-                        _, current = self._find_meeting_dir(meeting_id)
+                        found_scope, current = self._find_meeting_dir(meeting_id)
                     except (FileNotFoundError, ValueError):
                         return  # the meeting was deleted while it ran
                     if segments is not None:
+                        glossary = self._meeting_glossary(found_scope, current)
+                        segments, term_fixes = terms.fix_segments(segments, glossary)
+                        result["termFixes"] = term_fixes
                         self._snapshot_transcript_history(current, "asr")
                         _atomic_write_json(current / "transcript.json", {"segments": segments})
                         self._assign_transcript_speakers(current)
@@ -1629,6 +1632,46 @@ class WorkspaceStorage:
         else:
             job()
         return self.get_meeting_asr(meeting_id)
+
+    def _meeting_glossary(self, scope: str, mdir: Path) -> list[str]:
+        """Return sorted lowercase glossary words from slide OCR and the project glossary."""
+        meta = _read_json(mdir / "meeting.json", {})
+        ocr_texts = [
+            str(kf.get("ocrText") or "")
+            for kf in (meta.get("keyframes") or [])
+            if isinstance(kf, dict) and kf.get("ocrText")
+        ]
+        words = terms.glossary_from_text("\n".join(ocr_texts))
+        if scope.startswith("project:"):
+            slug = scope.split(":", 1)[1]
+            proj_meta = self._read_project_meta(self._project_dir(slug))
+            for item in proj_meta.get("glossary") or []:
+                cleaned = str(item).strip().lower()
+                if cleaned:
+                    words.add(cleaned)
+                    words |= terms.glossary_from_text(cleaned)
+        return sorted(words)
+
+    def fix_meeting_terms(self, meeting_id: str) -> dict:
+        """Apply B1 term rules to an existing transcript using current OCR + project glossary."""
+        with self._op_lock:
+            scope, mdir = self._find_meeting_dir(meeting_id)
+            transcript = _read_json(mdir / "transcript.json", {"segments": []})
+            segments = transcript.get("segments", []) if isinstance(transcript, dict) else []
+            glossary = self._meeting_glossary(scope, mdir)
+            fixed, edits = terms.fix_segments(segments, glossary)
+            if edits > 0:
+                self._snapshot_transcript_history(mdir, "terms")
+                _atomic_write_json(mdir / "transcript.json", {"segments": fixed})
+                asr_data = _read_json(mdir / ASR_FILE, None)
+                if isinstance(asr_data, dict):
+                    asr_data["termFixes"] = int(asr_data.get("termFixes") or 0) + edits
+                    _atomic_write_json(mdir / ASR_FILE, asr_data)
+            return {
+                "edits": edits,
+                "glossaryCount": len(glossary),
+                "meeting": self.get_meeting(meeting_id),
+            }
 
     def resolve_meeting_capture(self, meeting_id: str, name: str) -> Path:
         if not CAPTURE_NAME_RE.match(name or ""):

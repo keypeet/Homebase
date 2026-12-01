@@ -179,6 +179,7 @@ export interface MeetingSegment {
   speakerName?: string;
   speaker?: string;
   text: string;
+  asrText?: string;
 }
 
 export interface MeetingKeyframe {
@@ -285,6 +286,7 @@ export interface MeetingAsr {
   durationSec?: number;
   elapsedSec?: number;
   segmentCount?: number;
+  termFixes?: number;
   piecesDone?: number;
   pieces?: number;
 }
@@ -816,6 +818,14 @@ export function apiStartMeetingAsr(meetingId: string): Promise<MeetingAsr> {
     `/api/meetings/${encodeURIComponent(meetingId)}/transcribe`,
     jsonInit('POST', {})
   );
+}
+
+export function apiFixMeetingTerms(
+  meetingId: string
+): Promise<{ edits: number; glossaryCount: number; meeting: MeetingRecord }> {
+  return requestJson(`/api/meetings/${encodeURIComponent(meetingId)}/fix-terms`, {
+    method: 'POST'
+  });
 }
 
 export function apiNameMeetingSpeaker(

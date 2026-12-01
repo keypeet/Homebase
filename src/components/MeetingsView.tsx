@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
+  BookOpen,
   Calendar,
   ChevronLeft,
   ChevronRight,
@@ -28,6 +29,7 @@ import {
   Users,
   Video,
   Volume2,
+  Wand2,
   X
 } from 'lucide-react';
 import {
@@ -36,6 +38,7 @@ import {
   apiDeleteMeeting,
   apiDeleteMeetingKeyframe,
   apiDeleteVoiceprint,
+  apiFixMeetingTerms,
   apiGetMeeting,
   apiListContacts,
   apiListMeetingHistory,
@@ -85,7 +88,7 @@ export function ocrBadge(kf: MeetingKeyframe): { label: string; tone: 'inbox' | 
 }
 
 export function MeetingsView({ onNotice }: MeetingsViewProps) {
-  const { activeScope, projects } = useNotesStore();
+  const { activeScope, projects, editProject } = useNotesStore();
 
   const [meetings, setMeetings] = useState<MeetingRecord[]>([]);
   const [total, setTotal] = useState(0);
@@ -115,6 +118,11 @@ export function MeetingsView({ onNotice }: MeetingsViewProps) {
   // bumped when the transcript renames a speaker, so the Speakers tab reloads the name
   const [speakersVersion, setSpeakersVersion] = useState(0);
   const [detailedOcrId, setDetailedOcrId] = useState<string | null>(null);
+  const [fixingTerms, setFixingTerms] = useState(false);
+  const [asrRefreshKey, setAsrRefreshKey] = useState(0);
+  const [glossaryOpen, setGlossaryOpen] = useState(false);
+  const [glossaryDraft, setGlossaryDraft] = useState('');
+  const [savingGlossary, setSavingGlossary] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
 
   // Modals
@@ -343,6 +351,56 @@ export function MeetingsView({ onNotice }: MeetingsViewProps) {
     const keyframes = selectedMeeting.keyframes || [];
     const hasSlides = keyframes.length > 0;
     const hasVideo = !!selectedMeeting.videoPath;
+    const projectSlug = selectedMeeting.scope.startsWith('project:')
+      ? selectedMeeting.scope.slice('project:'.length)
+      : null;
+    const currentProject = projectSlug ? projects.find((p) => p.slug === projectSlug) : undefined;
+
+    const handleFixTerms = async () => {
+      if (fixingTerms) return;
+      setFixingTerms(true);
+      try {
+        const res = await apiFixMeetingTerms(selectedMeeting.id);
+        setSelectedMeeting(res.meeting);
+        setAsrRefreshKey((k) => k + 1);
+        const hist = await apiListMeetingHistory(selectedMeeting.id).catch(() => ({ snapshots: [] }));
+        setHistorySnapshots(hist.snapshots || []);
+        onNotice(
+          res.edits > 0
+            ? `แก้ศัพท์แล้ว ${res.edits} จุด`
+            : 'ไม่พบคำศัพท์ที่ต้องแก้เพิ่ม'
+        );
+      } catch {
+        onNotice('แก้ศัพท์ไม่สำเร็จ');
+      } finally {
+        setFixingTerms(false);
+      }
+    };
+
+    const handleSaveGlossary = async () => {
+      if (!projectSlug || savingGlossary) return;
+      setSavingGlossary(true);
+      try {
+        const seen = new Set<string>();
+        const list: string[] = [];
+        for (const raw of glossaryDraft.split(/[\n,]+/)) {
+          const item = raw.trim();
+          const key = item.toLowerCase();
+          if (item && !seen.has(key)) {
+            seen.add(key);
+            list.push(item);
+          }
+        }
+        await editProject(projectSlug, { glossary: list });
+        setGlossaryOpen(false);
+        onNotice('บันทึกคำศัพท์โปรเจคแล้ว กด "แก้ศัพท์" เพื่ออัปเดตข้อความได้เลย');
+      } catch {
+        onNotice('บันทึกคำศัพท์โปรเจคไม่สำเร็จ');
+      } finally {
+        setSavingGlossary(false);
+      }
+    };
+
     const seekVideo = (sec: number) => {
       const video = videoRef.current;
       if (!video) return;
@@ -360,6 +418,7 @@ export function MeetingsView({ onNotice }: MeetingsViewProps) {
             onClick={() => {
               setSelectedMeeting(null);
               setInlineFeedback('');
+              setGlossaryOpen(false);
               void loadMeetings();
             }}
           >
@@ -638,14 +697,39 @@ export function MeetingsView({ onNotice }: MeetingsViewProps) {
           <div className="meetings-card-pane">
             <div className="sticky-board-header">
               <strong>ถอดความ &amp; ผู้พูด ({selectedMeeting.segments?.length || 0} ช่วง)</strong>
-              <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+              <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
                 <MeetingTranscribeControl
                   meetingId={selectedMeeting.id}
                   hasVideo={hasVideo}
                   hasTranscript={(selectedMeeting.segments?.length || 0) > 0}
+                  refreshKey={asrRefreshKey}
                   onTranscribed={reloadTranscript}
                   onNotice={onNotice}
                 />
+                {(selectedMeeting.segments?.length || 0) > 0 && (
+                  <button
+                    type="button"
+                    className="v5-btn"
+                    disabled={fixingTerms}
+                    onClick={() => void handleFixTerms()}
+                    title="แทนคำทับศัพท์ตามคำศัพท์จากสไลด์และโปรเจค"
+                  >
+                    <Wand2 size={13} /> {fixingTerms ? 'กำลังแก้ศัพท์…' : 'แก้ศัพท์'}
+                  </button>
+                )}
+                {projectSlug && (
+                  <button
+                    type="button"
+                    className="v5-btn"
+                    onClick={() => {
+                      setGlossaryDraft((currentProject?.glossary || []).join('\n'));
+                      setGlossaryOpen((o) => !o);
+                    }}
+                    title="แก้ไขรายการคำศัพท์ของโปรเจคนี้"
+                  >
+                    <BookOpen size={13} /> คำศัพท์โปรเจค ({currentProject?.glossary?.length || 0})
+                  </button>
+                )}
                 <button
                   type="button"
                   className="v5-btn"
@@ -655,6 +739,41 @@ export function MeetingsView({ onNotice }: MeetingsViewProps) {
                 </button>
               </span>
             </div>
+
+            {glossaryOpen && projectSlug && (
+              <div className="meetings-history-box" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <strong>คำศัพท์โปรเจค ({currentProject?.name || projectSlug})</strong>
+                <span className="muted" style={{ fontSize: 12 }}>
+                  ใส่คำศัพท์อังกฤษที่มักพูดในโปรเจคนี้ (บรรทัดละ 1 คำ หรือคั่นด้วยจุลภาค) เช่น Claude, prompt, JSON
+                </span>
+                <textarea
+                  className="sticky-edit-input"
+                  rows={3}
+                  value={glossaryDraft}
+                  onChange={(e) => setGlossaryDraft(e.target.value)}
+                  placeholder="Claude&#10;prompt&#10;JSON"
+                />
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button
+                    type="button"
+                    className="v5-btn primary"
+                    style={{ height: 28, fontSize: 12 }}
+                    disabled={savingGlossary}
+                    onClick={() => void handleSaveGlossary()}
+                  >
+                    {savingGlossary ? 'กำลังบันทึก…' : 'บันทึกคำศัพท์'}
+                  </button>
+                  <button
+                    type="button"
+                    className="v5-btn"
+                    style={{ height: 28, fontSize: 12 }}
+                    onClick={() => setGlossaryOpen(false)}
+                  >
+                    ยกเลิก
+                  </button>
+                </div>
+              </div>
+            )}
 
             {showHistory && (
               <div className="meetings-history-box">

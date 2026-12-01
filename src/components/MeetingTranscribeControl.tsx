@@ -6,6 +6,7 @@ interface MeetingTranscribeControlProps {
   meetingId: string;
   hasVideo: boolean;
   hasTranscript: boolean;
+  refreshKey?: number;
   /** Called once a run finishes with new text, so the page can reload the transcript. */
   onTranscribed: () => void;
   onNotice: (msg: string) => void;
@@ -17,6 +18,7 @@ export function MeetingTranscribeControl({
   meetingId,
   hasVideo,
   hasTranscript,
+  refreshKey = 0,
   onTranscribed,
   onNotice
 }: MeetingTranscribeControlProps) {
@@ -36,6 +38,10 @@ export function MeetingTranscribeControl({
     wasRunning.current = false;
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if (refreshKey > 0) void load();
+  }, [refreshKey, load]);
 
   useEffect(() => {
     if (state?.status === 'running') {
@@ -78,14 +84,21 @@ export function MeetingTranscribeControl({
   }
 
   return (
-    <button
-      type="button"
-      className="v5-btn"
-      disabled={busy || !state}
-      onClick={() => void start()}
-      title="ถอดเสียงจากวิดีโอที่ลิงก์ไว้ ทำงานในเครื่องทั้งหมด"
-    >
-      <AudioLines size={13} /> {hasTranscript ? 'ถอดใหม่' : 'ถอดเสียง'}
-    </button>
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+      <button
+        type="button"
+        className="v5-btn"
+        disabled={busy || !state}
+        onClick={() => void start()}
+        title="ถอดเสียงจากวิดีโอที่ลิงก์ไว้ ทำงานในเครื่องทั้งหมด"
+      >
+        <AudioLines size={13} /> {hasTranscript ? 'ถอดใหม่' : 'ถอดเสียง'}
+      </button>
+      {state?.status === 'done' && (state.termFixes || 0) > 0 && (
+        <span className="muted" style={{ fontSize: 12 }}>
+          แก้ศัพท์ {state.termFixes} จุด
+        </span>
+      )}
+    </span>
   );
 }
