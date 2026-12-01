@@ -11,6 +11,7 @@ import {
   Edit3,
   History,
   Image as ImageIcon,
+  Loader2,
   Lock,
   Mic,
   PanelRightClose,
@@ -20,6 +21,7 @@ import {
   RefreshCw,
   Search,
   Share2,
+  Sparkles,
   Trash2,
   UserCheck,
   UserPlus,
@@ -68,7 +70,11 @@ const PAGE_SIZE = 20;
 export function ocrBadge(kf: MeetingKeyframe): { label: string; tone: 'inbox' | 'local' | 'shareable' } {
   switch (kf.ocrStatus) {
     case 'done':
-      return kf.ocrText ? { label: 'อ่านแล้ว', tone: 'shareable' } : { label: 'ไม่พบข้อความ', tone: 'local' };
+      if (!kf.ocrText) return { label: 'ไม่พบข้อความ', tone: 'local' };
+      return {
+        label: kf.ocrEngine === 'typhoon' ? 'อ่านละเอียดแล้ว' : 'อ่านแล้ว',
+        tone: 'shareable'
+      };
     case 'unavailable':
       return { label: 'ยังไม่ได้ติดตั้งตัวอ่าน', tone: 'inbox' };
     case 'failed':
@@ -108,6 +114,7 @@ export function MeetingsView({ onNotice }: MeetingsViewProps) {
   const [inlineFeedback, setInlineFeedback] = useState('');
   // bumped when the transcript renames a speaker, so the Speakers tab reloads the name
   const [speakersVersion, setSpeakersVersion] = useState(0);
+  const [detailedOcrId, setDetailedOcrId] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
 
   // Modals
@@ -271,6 +278,29 @@ export function MeetingsView({ onNotice }: MeetingsViewProps) {
     if (full) onNotice(`ถอดเสียงเสร็จ ได้ ${full.segments?.length || 0} ช่วง`);
   }, [reloadMeeting, onNotice]);
   const reloadSpeakers = useCallback(() => void reloadMeeting(), [reloadMeeting]);
+
+  const handleDetailedOcr = async (kf: MeetingKeyframe) => {
+    if (!selectedMeeting || !kf.id || detailedOcrId) return;
+    setDetailedOcrId(kf.id);
+    try {
+      const updated = await apiRerunKeyframeOcr(selectedMeeting.id, kf.id, 'typhoon');
+      setSelectedMeeting(updated);
+      setLightboxSlide((cur) =>
+        cur?.id === kf.id
+          ? (updated.keyframes || []).find((item) => item.id === kf.id) || cur
+          : cur
+      );
+      onNotice('อ่านละเอียดด้วย Typhoon OCR 2 สำเร็จ');
+    } catch (err) {
+      onNotice(
+        err instanceof Error && err.message
+          ? err.message
+          : 'อ่านละเอียดไม่สำเร็จ (ตรวจสอบ LM Studio)'
+      );
+    } finally {
+      setDetailedOcrId(null);
+    }
+  };
 
   const handleSaveSegment = async (idx: number) => {
     if (!selectedMeeting) return;
@@ -506,7 +536,7 @@ export function MeetingsView({ onNotice }: MeetingsViewProps) {
                   <span className="muted" style={{ fontSize: 11.5 }}>
                     {kf.timestamp || `#${idx + 1}`} {kf.caption ? `· ${kf.caption}` : ''}
                   </span>
-                  {kf.kind === 'ocr' && (
+                  {(kf.kind === 'ocr' || kf.ocrStatus) && (
                     <span
                       className={`meeting-badge ${ocrBadge(kf).tone}`}
                       title={kf.ocrError || undefined}
@@ -541,6 +571,22 @@ export function MeetingsView({ onNotice }: MeetingsViewProps) {
                         }}
                       >
                         <RefreshCw size={16} />
+                      </button>
+                    )}
+                    {kf.id && (
+                      <button
+                        type="button"
+                        className="note-mini-icon-btn"
+                        aria-label="อ่านละเอียด (Typhoon 2B)"
+                        title="อ่านละเอียดด้วย Typhoon OCR 2 (ผ่าน LM Studio)"
+                        disabled={detailedOcrId !== null}
+                        onClick={() => void handleDetailedOcr(kf)}
+                      >
+                        {detailedOcrId === kf.id ? (
+                          <Loader2 size={16} className="spin-icon" />
+                        ) : (
+                          <Sparkles size={16} />
+                        )}
                       </button>
                     )}
                     <button
@@ -874,26 +920,58 @@ export function MeetingsView({ onNotice }: MeetingsViewProps) {
                   <div className="muted">ไม่มีภาพพรีวิว</div>
                 )}
               </div>
-              {lightboxSlide.ocrText && (
+              {(lightboxSlide.ocrText || lightboxSlide.id) && (
                 <div className="meetings-history-box">
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                    <strong>ข้อความที่อ่านได้</strong>
-                    <button
-                      type="button"
-                      className="note-mini-icon-btn"
-                      aria-label="คัดลอกข้อความ"
-                      title="คัดลอกข้อความ"
-                      onClick={() => {
-                        void navigator.clipboard
-                          .writeText(lightboxSlide.ocrText || '')
-                          .then(() => onNotice('คัดลอกข้อความแล้ว'))
-                          .catch(() => onNotice('คัดลอกข้อความไม่สำเร็จ'));
-                      }}
-                    >
-                      <Copy size={16} />
-                    </button>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <strong>ข้อความที่อ่านได้</strong>
+                      {lightboxSlide.ocrEngine === 'typhoon' && (
+                        <span className="meeting-badge shareable">Typhoon 2B</span>
+                      )}
+                    </span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      {lightboxSlide.id && (
+                        <button
+                          type="button"
+                          className="v5-btn"
+                          style={{ height: 28, fontSize: 12 }}
+                          disabled={detailedOcrId !== null}
+                          onClick={() => void handleDetailedOcr(lightboxSlide)}
+                          title="อ่านละเอียดด้วย Typhoon OCR 2 (ผ่าน LM Studio)"
+                        >
+                          {detailedOcrId === lightboxSlide.id ? (
+                            <Loader2 size={13} className="spin-icon" />
+                          ) : (
+                            <Sparkles size={13} />
+                          )}
+                          {detailedOcrId === lightboxSlide.id ? 'กำลังอ่านละเอียด…' : 'อ่านละเอียด'}
+                        </button>
+                      )}
+                      {lightboxSlide.ocrText && (
+                        <button
+                          type="button"
+                          className="note-mini-icon-btn"
+                          aria-label="คัดลอกข้อความ"
+                          title="คัดลอกข้อความ"
+                          onClick={() => {
+                            void navigator.clipboard
+                              .writeText(lightboxSlide.ocrText || '')
+                              .then(() => onNotice('คัดลอกข้อความแล้ว'))
+                              .catch(() => onNotice('คัดลอกข้อความไม่สำเร็จ'));
+                          }}
+                        >
+                          <Copy size={16} />
+                        </button>
+                      )}
+                    </span>
                   </div>
-                  <div style={{ whiteSpace: 'pre-wrap', fontSize: 13 }}>{lightboxSlide.ocrText}</div>
+                  {lightboxSlide.ocrText ? (
+                    <div style={{ whiteSpace: 'pre-wrap', fontSize: 13 }}>{lightboxSlide.ocrText}</div>
+                  ) : (
+                    <div className="muted" style={{ fontSize: 12.5 }}>
+                      ยังไม่มีข้อความที่อ่านได้ — กด &quot;อ่านละเอียด&quot; เพื่ออ่านด้วย Typhoon OCR 2
+                    </div>
+                  )}
                 </div>
               )}
             </div>

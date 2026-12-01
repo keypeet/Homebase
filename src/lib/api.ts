@@ -190,6 +190,7 @@ export interface MeetingKeyframe {
   caption?: string;
   ocrText?: string;
   ocrStatus?: 'pending' | 'done' | 'failed' | 'unavailable';
+  ocrEngine?: 'openthai' | 'typhoon';
   ocrError?: string;
   region?: { x: number; y: number; w: number; h: number };
 }
@@ -784,10 +785,14 @@ export function apiDeleteMeetingKeyframe(
   );
 }
 
-export function apiRerunKeyframeOcr(meetingId: string, keyframeId: string): Promise<MeetingRecord> {
+export function apiRerunKeyframeOcr(
+  meetingId: string,
+  keyframeId: string,
+  engine: 'openthai' | 'typhoon' = 'openthai'
+): Promise<MeetingRecord> {
   return requestJson(
     `/api/meetings/${encodeURIComponent(meetingId)}/keyframes/${encodeURIComponent(keyframeId)}/ocr`,
-    { method: 'POST' }
+    jsonInit('POST', { engine })
   );
 }
 

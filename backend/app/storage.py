@@ -1404,16 +1404,23 @@ class WorkspaceStorage:
             return self.run_keyframe_ocr(meeting_id, keyframe["id"])
         return self.get_meeting(meeting_id)
 
-    def run_keyframe_ocr(self, meeting_id: str, keyframe_id: str) -> dict:
-        """Read a capture with OpenThai OCR and store the text on its keyframe."""
+    def run_keyframe_ocr(
+        self, meeting_id: str, keyframe_id: str, *, engine: str = "openthai"
+    ) -> dict:
+        """Read a capture with OpenThai OCR (default) or Typhoon OCR 2 (detailed)."""
         image = self.resolve_meeting_capture(meeting_id, f"{keyframe_id}.png")
-        # OCR runs outside the lock (~1 s) so other writes are not held up.
-        try:
-            text, status, error = ocr.read_png(image.read_bytes()), "done", ""
-        except ocr.OcrUnavailable as exc:
-            text, status, error = "", "unavailable", str(exc)
-        except (ValueError, RuntimeError, OSError) as exc:
-            text, status, error = "", "failed", str(exc)
+        raw_bytes = image.read_bytes()
+        # OCR runs outside the lock so other writes are not held up.
+        if engine == "typhoon":
+            text = ocr.read_png_detailed(raw_bytes)
+            status, error = "done", ""
+        else:
+            try:
+                text, status, error = ocr.read_png(raw_bytes), "done", ""
+            except ocr.OcrUnavailable as exc:
+                text, status, error = "", "unavailable", str(exc)
+            except (ValueError, RuntimeError, OSError) as exc:
+                text, status, error = "", "failed", str(exc)
         with self._op_lock:
             scope, mdir = self._find_meeting_dir(meeting_id)
             meta = self._load_meeting_summary_record(scope, mdir)
@@ -1425,6 +1432,8 @@ class WorkspaceStorage:
                 raise FileNotFoundError(keyframe_id)
             target["ocrText"] = text
             target["ocrStatus"] = status
+            if status == "done":
+                target["ocrEngine"] = engine
             if error:
                 target["ocrError"] = error
             else:

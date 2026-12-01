@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import mimetypes
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -133,6 +134,10 @@ class DiarizeBody(BaseModel):
 
 class AsrBody(BaseModel):
     audioTrack: int = Field(default=1, ge=1)
+
+
+class OcrBody(BaseModel):
+    engine: Literal["openthai", "typhoon"] = "openthai"
 
 
 class NameSpeakerBody(BaseModel):
@@ -601,9 +606,14 @@ def create_app(data_root: Path | None = None) -> FastAPI:
         return FileResponse(path, media_type="image/png")
 
     @app.post("/api/meetings/{meeting_id}/keyframes/{keyframe_id}/ocr")
-    def rerun_keyframe_ocr(meeting_id: str, keyframe_id: str) -> dict:
+    def rerun_keyframe_ocr(
+        meeting_id: str, keyframe_id: str, body: OcrBody | None = None
+    ) -> dict:
+        engine = body.engine if body else "openthai"
         try:
-            return storage.run_keyframe_ocr(meeting_id, keyframe_id)
+            return storage.run_keyframe_ocr(meeting_id, keyframe_id, engine=engine)
+        except ocr.OcrUnavailable as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail="Keyframe not found") from exc
         except ValueError as exc:

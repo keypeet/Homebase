@@ -10,13 +10,18 @@ Install them (files pinned to v2.1.4, checked against SHA-256) with:
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import importlib
 import importlib.util
+import json
+import os
+import re
 import shutil
 import sys
 import tempfile
 import threading
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -41,6 +46,28 @@ MODEL_FILES = {
 # and "%" at the same speed (spike 2026-11-23).
 UPSCALE = 1.5
 RUNTIME_PACKAGE = "openthai_ocr_runtime"
+
+TYPHOON_URL = os.environ.get("PLAINMARK_LMSTUDIO_URL", "http://127.0.0.1:1234/v1/chat/completions")
+TYPHOON_MODEL = os.environ.get("PLAINMARK_TYPHOON_OCR_MODEL", "typhoon-ocr2-2b")
+TYPHOON_MIN_LONG_SIDE = 1600
+TYPHOON_MAX_TOKENS = 8192
+TYPHOON_PROMPT = (
+    "- Extract layout information from the provided PDF image.\n"
+    "- For each layout element, output its bbox, category, and the text content within the bbox.\n"
+    "- Bbox format: [x1, y1, x2, y2].\n"
+    "- Allowed layout categories: ['header', 'title', 'text', 'figure', 'table', 'formula', "
+    "'figure_caption', 'table_caption', 'formula_caption', 'figure_footnote', "
+    "'table_footnote', 'page_footnote', 'footer'].\n"
+    "- Text extraction and formatting:\n"
+    "  1) For 'figure', the text field must be an empty string.\n"
+    "  2) For 'formula', format text as LaTeX.\n"
+    "  3) For 'table', format text as HTML.\n"
+    "  4) For all other categories (e.g., text, title), format text as Markdown.\n"
+    "- The output text must be exactly the original text from the image, "
+    "with no translation or rewriting.\n"
+    "- Sort all layout elements in human reading order.\n"
+    "- Final output must be a single JSON object."
+)
 
 
 class OcrUnavailable(RuntimeError):
@@ -94,6 +121,100 @@ def read_png(data: bytes) -> str:
             raise ValueError("Cannot decode image")
         img = cv2.resize(img, None, fx=UPSCALE, fy=UPSCALE, interpolation=cv2.INTER_CUBIC)
         return str(_engine.read(img)["text"]).strip()
+
+
+def elements_text(raw: str) -> str:
+    """Extract reading-order text from Typhoon OCR 2 doc2json output (skipping figures)."""
+    body = raw.strip()
+    m = re.search(r"```(?:json)?\s*(.*?)```", body, re.S)
+    if m:
+        body = m.group(1).strip()
+    try:
+        data = json.loads(body)
+    except json.JSONDecodeError:
+        return raw.strip()
+    if isinstance(data, dict):
+        data = next((v for v in data.values() if isinstance(v, list)), [data])
+    if not isinstance(data, list):
+        return raw.strip()
+    parts = [
+        str(e.get("text") or "")
+        for e in data
+        if isinstance(e, dict) and e.get("category") != "figure"
+    ]
+    return "\n".join(p for p in parts if p).strip()
+
+
+def read_png_detailed(
+    data: bytes,
+    *,
+    url: str | None = None,
+    model: str | None = None,
+    timeout: int = 300,
+) -> str:
+    """Read an image via Typhoon OCR 2 (2B) served by local LM Studio."""
+    try:
+        import cv2
+        import numpy as np
+    except ImportError as exc:
+        raise OcrUnavailable(
+            "OCR dependencies missing (opencv-python-headless, numpy)"
+        ) from exc
+
+    img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+    if img is None:
+        raise ValueError("Cannot decode image")
+    h, w = img.shape[:2]
+    long_side = max(h, w)
+    if long_side < TYPHOON_MIN_LONG_SIDE:
+        scale = TYPHOON_MIN_LONG_SIDE / long_side
+        img = cv2.resize(
+            img,
+            (round(w * scale), round(h * scale)),
+            interpolation=cv2.INTER_LANCZOS4,
+        )
+    ok, buf = cv2.imencode(".png", img)
+    if not ok:
+        raise ValueError("Cannot encode image")
+    b64 = base64.b64encode(buf.tobytes()).decode()
+
+    target_url = url or TYPHOON_URL
+    target_model = model or TYPHOON_MODEL
+    body = {
+        "model": target_model,
+        "temperature": 0,
+        "max_tokens": TYPHOON_MAX_TOKENS,
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}},
+                    {"type": "text", "text": TYPHOON_PROMPT},
+                ],
+            }
+        ],
+    }
+    req = urllib.request.Request(
+        target_url,
+        data=json.dumps(body).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            payload = json.load(resp)
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", "replace").strip()
+        raise OcrUnavailable(f"LM Studio HTTP {exc.code}: {detail or exc.reason}") from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise OcrUnavailable(
+            f"LM Studio is not running or {target_model} is not loaded"
+        ) from exc
+
+    try:
+        raw = str(payload["choices"][0]["message"]["content"])
+    except (KeyError, IndexError, TypeError) as exc:
+        raise ValueError("Unexpected response from LM Studio") from exc
+    return elements_text(raw).strip()
 
 
 def _sha256(path: Path) -> str:

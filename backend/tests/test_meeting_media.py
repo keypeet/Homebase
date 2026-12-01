@@ -164,3 +164,50 @@ def test_ocr_install_refuses_files_with_wrong_checksum(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="Checksum mismatch"):
         ocr.install(target, source)
     assert not ocr.model_ready(target)
+
+
+def test_typhoon_elements_text_parses_json_skips_figures_and_falls_back() -> None:
+    from app import ocr
+
+    fenced = (
+        '```json\n[{"category": "title", "text": "สรุป"}, '
+        '{"category": "figure", "text": "ignored"}, '
+        '{"category": "text", "text": "บรรทัด 2"}]\n```'
+    )
+    assert ocr.elements_text(fenced) == "สรุป\nบรรทัด 2"
+    wrapped = '{"elements": [{"category": "text", "text": "รายการ"}]}'
+    assert ocr.elements_text(wrapped) == "รายการ"
+    assert ocr.elements_text("plain fallback text") == "plain fallback text"
+
+
+def test_detailed_ocr_uses_typhoon_and_preserves_existing_text_when_offline(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from app import ocr
+
+    monkeypatch.setattr(ocr, "read_png", lambda _data: "Fast OpenThai")
+    client, _, mid = setup(tmp_path)
+    created = client.post(
+        f"/api/meetings/{mid}/captures",
+        files={"file": ("a.png", PNG_BYTES, "image/png")},
+        data={"timeSec": "12", "kind": "ocr"},
+    ).json()
+    kfid = created["keyframes"][0]["id"]
+
+    def offline(_data: bytes) -> str:
+        raise ocr.OcrUnavailable("LM Studio is not running or typhoon-ocr2-2b is not loaded")
+
+    monkeypatch.setattr(ocr, "read_png_detailed", offline)
+    err = client.post(f"/api/meetings/{mid}/keyframes/{kfid}/ocr", json={"engine": "typhoon"})
+    assert err.status_code == 503
+    still = client.get(f"/api/meetings/{mid}").json()
+    assert still["keyframes"][0]["ocrText"] == "Fast OpenThai"
+    assert still["keyframes"][0]["ocrEngine"] == "openthai"
+
+    monkeypatch.setattr(ocr, "read_png_detailed", lambda _data: "Detailed Typhoon")
+    ok = client.post(f"/api/meetings/{mid}/keyframes/{kfid}/ocr", json={"engine": "typhoon"})
+    assert ok.status_code == 200
+    kf = ok.json()["keyframes"][0]
+    assert kf["ocrText"] == "Detailed Typhoon"
+    assert kf["ocrEngine"] == "typhoon"
+    assert kf["ocrStatus"] == "done"
