@@ -828,6 +828,16 @@ export function apiFixMeetingTerms(
   });
 }
 
+export function apiSummarizeMeeting(
+  meetingId: string,
+  payload: { provider?: string; model?: string; effort?: string } = {}
+): Promise<MeetingRecord> {
+  return requestJson(
+    `/api/meetings/${encodeURIComponent(meetingId)}/summarize`,
+    jsonInit('POST', payload)
+  );
+}
+
 export function apiNameMeetingSpeaker(
   meetingId: string,
   speakerId: string,

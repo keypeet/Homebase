@@ -46,6 +46,7 @@ import {
   apiListVoiceprints,
   apiRenameMeetingSpeaker,
   apiRerunKeyframeOcr,
+  apiSummarizeMeeting,
   apiUpdateMeeting,
   apiUpdateMeetingTranscript,
   type ContactItem,
@@ -123,6 +124,7 @@ export function MeetingsView({ onNotice }: MeetingsViewProps) {
   const [glossaryOpen, setGlossaryOpen] = useState(false);
   const [glossaryDraft, setGlossaryDraft] = useState('');
   const [savingGlossary, setSavingGlossary] = useState(false);
+  const [summarizing, setSummarizing] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
 
   // Modals
@@ -398,6 +400,41 @@ export function MeetingsView({ onNotice }: MeetingsViewProps) {
         onNotice('บันทึกคำศัพท์โปรเจคไม่สำเร็จ');
       } finally {
         setSavingGlossary(false);
+      }
+    };
+
+    const hasSummarizableContent =
+      (selectedMeeting.segments?.length || 0) > 0 ||
+      keyframes.some((kf) => Boolean(kf.ocrText?.trim()));
+
+    const handleSummarize = async () => {
+      if (summarizing || !hasSummarizableContent) return;
+      setSummarizing(true);
+      try {
+        const updated = await apiSummarizeMeeting(selectedMeeting.id);
+        setSelectedMeeting(updated);
+        onNotice('สรุปประชุมและสกัดงานค้างแล้ว');
+      } catch (err) {
+        onNotice(
+          err instanceof Error && err.message ? err.message : 'สรุปประชุมไม่สำเร็จ'
+        );
+      } finally {
+        setSummarizing(false);
+      }
+    };
+
+    const handleToggleActionItem = async (idx: number) => {
+      const items = [...(selectedMeeting.actionItems || [])];
+      if (!items[idx]) return;
+      items[idx] = { ...items[idx], done: !items[idx].done };
+      try {
+        const updated = await apiUpdateMeeting(selectedMeeting.id, { actionItems: items });
+        setSelectedMeeting(updated);
+        setInlineFeedback(
+          items[idx].done ? 'ติ๊กงานค้างเสร็จแล้ว' : 'เปิดงานค้างกลับมาแล้ว'
+        );
+      } catch {
+        onNotice('อัปเดตสถานะงานค้างไม่สำเร็จ');
       }
     };
 
@@ -951,10 +988,38 @@ export function MeetingsView({ onNotice }: MeetingsViewProps) {
                 ) : rightTab === 'summary' || (rightTab === 'speakers' && !hasVideo) ? (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                     <div>
-                      <strong style={{ fontSize: 13 }}>สรุปสาระสำคัญ</strong>
-                      <p style={{ margin: '6px 0 0', fontSize: 13.5, lineHeight: 1.55 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                        <strong style={{ fontSize: 13 }}>สรุปสาระสำคัญ</strong>
+                        <button
+                          type="button"
+                          className="v5-btn"
+                          style={{ height: 28, fontSize: 12 }}
+                          disabled={summarizing || !hasSummarizableContent}
+                          onClick={() => void handleSummarize()}
+                          title="สรุปประชุมจากข้อความถอดเสียงและสไลด์"
+                        >
+                          {summarizing ? (
+                            <Loader2 size={13} className="spin-icon" />
+                          ) : (
+                            <Sparkles size={13} />
+                          )}
+                          {summarizing ? 'กำลังสรุป…' : 'สรุปประชุม'}
+                        </button>
+                      </div>
+                      <p style={{ margin: '6px 0 0', fontSize: 13.5, lineHeight: 1.55, whiteSpace: 'pre-wrap' }}>
                         {selectedMeeting.summary || 'ยังไม่มีสรุปประชุม'}
                       </p>
+                      {selectedMeeting.provenance && (
+                        <div className="muted" style={{ marginTop: 6, fontSize: 11.5 }}>
+                          {selectedMeeting.provenance.provider}
+                          {selectedMeeting.provenance.model
+                            ? ` · ${selectedMeeting.provenance.model}`
+                            : ''}
+                          {selectedMeeting.provenance.generated_at
+                            ? ` · ${selectedMeeting.provenance.generated_at}`
+                            : ''}
+                        </div>
+                      )}
                     </div>
                     <div>
                       <strong style={{ fontSize: 13 }}>
@@ -968,13 +1033,28 @@ export function MeetingsView({ onNotice }: MeetingsViewProps) {
                         <ul className="insights-mini-list">
                           {selectedMeeting.actionItems!.map((a, i) => (
                             <li key={a.id || i}>
-                              <span>{a.text}</span>
-                              {a.assignee && (
-                                <span className="muted" style={{ fontSize: 11.5 }}>
-                                  {' '}
-                                  · {a.assignee}
+                              <label style={{ display: 'flex', alignItems: 'flex-start', gap: 6, cursor: 'pointer' }}>
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(a.done)}
+                                  onChange={() => void handleToggleActionItem(i)}
+                                />
+                                <span
+                                  style={
+                                    a.done
+                                      ? { textDecoration: 'line-through', opacity: 0.6 }
+                                      : undefined
+                                  }
+                                >
+                                  {a.text}
+                                  {a.assignee && (
+                                    <span className="muted" style={{ fontSize: 11.5 }}>
+                                      {' '}
+                                      · {a.assignee}
+                                    </span>
+                                  )}
                                 </span>
-                              )}
+                              </label>
                             </li>
                           ))}
                         </ul>

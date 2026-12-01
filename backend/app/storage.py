@@ -17,7 +17,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from . import asr, db, diarize, ocr, privacy, terms, voiceprint
+from . import asr, db, diarize, ocr, privacy, summarize, terms, voiceprint
 
 NOTE_EXT = ".md"
 HISTORY_DIR = ".history"
@@ -1672,6 +1672,57 @@ class WorkspaceStorage:
                 "glossaryCount": len(glossary),
                 "meeting": self.get_meeting(meeting_id),
             }
+
+    def summarize_meeting(
+        self,
+        meeting_id: str,
+        *,
+        provider: str | None = None,
+        model: str | None = None,
+        effort: str | None = None,
+    ) -> dict:
+        with self._op_lock:
+            scope, mdir = self._find_meeting_dir(meeting_id)
+            meta = self._load_meeting_summary_record(scope, mdir)
+            if not meta:
+                raise FileNotFoundError(meeting_id)
+            transcript = _read_json(mdir / "transcript.json", {"segments": []})
+            raw_segments = transcript.get("segments", []) if isinstance(transcript, dict) else []
+            segments = self._name_segment_speakers(mdir, raw_segments)
+            has_text = any(
+                isinstance(s, dict) and str(s.get("text") or "").strip() for s in segments
+            )
+            has_ocr = any(
+                isinstance(kf, dict) and str(kf.get("ocrText") or "").strip()
+                for kf in (meta.get("keyframes") or [])
+            )
+            if not has_text and not has_ocr:
+                raise ValueError("No transcript or slide text to summarize")
+            ai_cfg = self.get_settings().get("aiDefaults", {}).get("meetings", {})
+            chosen_provider = (
+                provider if provider is not None else str(ai_cfg.get("provider", "lms"))
+            )
+            chosen_model = model if model is not None else str(ai_cfg.get("model", ""))
+            chosen_effort = effort if effort is not None else str(ai_cfg.get("effort", "medium"))
+
+        out = summarize.summarize_meeting(
+            meta,
+            segments,
+            provider=chosen_provider,
+            model=chosen_model,
+            effort=chosen_effort,
+        )
+        with self._op_lock:
+            scope, current = self._find_meeting_dir(meeting_id)
+            latest = self._load_meeting_summary_record(scope, current)
+            if not latest:
+                raise FileNotFoundError(meeting_id)
+            latest["summary"] = out["summary"]
+            latest["actionItems"] = out["actionItems"]
+            latest["provenance"] = out["provenance"]
+            latest["updatedAt"] = _now_ms()
+            _atomic_write_json(current / "meeting.json", latest)
+            return self.get_meeting(meeting_id)
 
     def resolve_meeting_capture(self, meeting_id: str, name: str) -> Path:
         if not CAPTURE_NAME_RE.match(name or ""):

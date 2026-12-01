@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import asr, backup, config, diarize, ocr, voiceprint, wordseg
+from . import asr, backup, config, diarize, ocr, summarize, voiceprint, wordseg
 from .storage import WorkspaceStorage
 
 
@@ -138,6 +138,12 @@ class AsrBody(BaseModel):
 
 class OcrBody(BaseModel):
     engine: Literal["openthai", "typhoon"] = "openthai"
+
+
+class SummarizeMeetingBody(BaseModel):
+    provider: str | None = None
+    model: str | None = None
+    effort: str | None = None
 
 
 class NameSpeakerBody(BaseModel):
@@ -662,6 +668,27 @@ def create_app(data_root: Path | None = None) -> FastAPI:
     def fix_meeting_terms(meeting_id: str) -> dict:
         try:
             return storage.fix_meeting_terms(meeting_id)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="Meeting not found") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/meetings/{meeting_id}/summarize")
+    def summarize_meeting(
+        meeting_id: str, body: SummarizeMeetingBody | None = None
+    ) -> dict:
+        body = body or SummarizeMeetingBody()
+        try:
+            return storage.summarize_meeting(
+                meeting_id,
+                provider=body.provider,
+                model=body.model,
+                effort=body.effort,
+            )
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except summarize.SummarizeUnavailable as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail="Meeting not found") from exc
         except ValueError as exc:
