@@ -2169,6 +2169,226 @@ button.keyframe-16x9 {
   border-radius: 8px;
 }
 
+.k-clip-textarea {
+  width: 100%;
+  min-height: 70px;
+  resize: vertical;
+  font-family: inherit;
+  padding: 8px 10px;
+}
+
+.k-capture-extras {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+
+.k-checkbox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.k-digest-btn {
+  margin-left: auto;
+  height: 28px;
+  font-size: 12px;
+}
+
+.knowledge-day-summary-card {
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: var(--r);
+  padding: 9px 13px;
+}
+
+.knowledge-day-summary-card .knowledge-day-summary {
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+
+.k-digest-body {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--rule);
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  color: var(--ink-2);
+}
+
+.k-type-circle {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.k-type-circle.is-youtube {
+  background: #fde8e8;
+  color: #b91c1c;
+}
+
+.k-type-circle.is-github {
+  background: #ede9fe;
+  color: #5b21b6;
+}
+
+.k-type-circle.is-pdf {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.k-type-circle.is-image {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.k-type-circle.is-note {
+  background: #fef9c3;
+  color: #854d0e;
+}
+
+.k-type-circle.is-web {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
+.k-explainer-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.k-explainer-box {
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  border: 1px solid var(--rule);
+}
+
+.k-explainer-box p {
+  margin: 2px 0 0;
+  color: var(--ink);
+}
+
+.k-explainer-box ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  color: var(--ink);
+}
+
+.k-explainer-box.is-what {
+  background: #f0f7ff;
+  border-color: #d6e7fb;
+}
+
+.k-explainer-box.is-points {
+  background: #fdf8ee;
+  border-color: #f3e4c3;
+}
+
+.k-explainer-box.is-apply {
+  background: #f1faf4;
+  border-color: #ccead6;
+}
+
+.k-explainer-label {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+
+.k-tags-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.k-tag-chip,
+.k-signal-pill {
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  background: var(--surface-2);
+  border: 1px solid var(--rule);
+  color: var(--ink-2);
+  font-size: 11px;
+}
+
+.k-suggest-chip {
+  padding: 2px 9px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.k-provenance {
+  font-size: 11px;
+  color: var(--ink-3);
+}
+
+.k-status-warn {
+  font-size: 11px;
+  color: #b45309;
+  background: #fef3c7;
+  padding: 1px 7px;
+  border-radius: var(--r-pill);
+}
+
+.k-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+
+.k-mini-btn {
+  height: 26px;
+  padding: 0 9px;
+  font-size: 11.5px;
+}
+
+.k-mini-btn.is-pinned {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.k-raw-content {
+  margin: 4px 0 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--rule);
+  max-height: 180px;
+  overflow: auto;
+  font-family: inherit;
+  font-size: 11.5px;
+  white-space: pre-wrap;
+  color: var(--ink-2);
+}
+
 @media (max-width: 768px) {
   .insights-stats-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));

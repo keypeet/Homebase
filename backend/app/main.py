@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import urllib.error
+import uuid
 from pathlib import Path
 from typing import Literal
 
@@ -13,7 +15,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import asr, backup, config, diarize, ocr, summarize, voiceprint, wordseg
+from . import asr, backup, config, diarize, knowledge, ocr, summarize, voiceprint, wordseg
 from .storage import WorkspaceStorage
 
 
@@ -146,6 +148,31 @@ class SummarizeMeetingBody(BaseModel):
     effort: str | None = None
 
 
+class CaptureKnowledgeBody(BaseModel):
+    scope: str = "general"
+    url: str = ""
+    title: str = ""
+    reason: str = ""
+    content: str = ""
+    summary: str = ""
+    date: str | None = None
+    fetchUrl: bool = True
+    summarize: bool = False
+
+
+class SummarizeKnowledgeBody(BaseModel):
+    provider: str | None = None
+    model: str | None = None
+    effort: str | None = None
+
+
+class GenerateDigestBody(BaseModel):
+    scope: str = "all"
+    provider: str | None = None
+    model: str | None = None
+    effort: str | None = None
+
+
 class ConfirmInboxBody(BaseModel):
     targetScope: str = "general"
 
@@ -199,7 +226,7 @@ def create_app(data_root: Path | None = None) -> FastAPI:
                 "scratches": "ready",
                 "board": "ready",
                 "meetings": "metadata_ready",
-                "knowledge": "metadata_ready",
+                "knowledge": "ready",
                 "insights": "ready",
             },
         }
@@ -829,6 +856,189 @@ def create_app(data_root: Path | None = None) -> FastAPI:
             return storage.create_knowledge(payload)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/knowledge/capture")
+    def capture_knowledge(body: CaptureKnowledgeBody) -> dict:
+        url = body.url.strip()
+        title = body.title.strip()
+        content = body.content.strip()
+        summary = body.summary.strip()
+        source_type = knowledge.detect_source_type(url)
+        fetch_status: str | None = None
+        fetch_error: str | None = None
+
+        if body.fetchUrl and url:
+            try:
+                fetched = knowledge.fetch_url_content(url)
+                fetch_status = "ok"
+                source_type = str(fetched.get("sourceType") or source_type)
+                if not title:
+                    title = str(fetched.get("title") or "").strip()
+                if not content:
+                    content = str(fetched.get("content") or "").strip()
+            except (ValueError, urllib.error.URLError, TimeoutError, OSError) as exc:
+                fetch_status = "failed"
+                fetch_error = str(exc)
+
+        if not url and not title and not content:
+            raise HTTPException(status_code=400, detail="Provide a URL, title, or content")
+
+        payload: dict = {
+            "scope": body.scope,
+            "url": url,
+            "title": title or url or "Untitled",
+            "sourceType": source_type,
+            "reason": body.reason.strip(),
+            "summary": summary,
+            "content": content,
+        }
+        if body.date:
+            payload["date"] = body.date
+        if fetch_status:
+            payload["fetchStatus"] = fetch_status
+        if fetch_error:
+            payload["fetchError"] = fetch_error
+
+        try:
+            record = storage.create_knowledge(payload)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        if body.summarize:
+            try:
+                record = storage.summarize_knowledge(record["id"])
+            except summarize.SummarizeUnavailable as exc:
+                record = {**record, "summarizeError": str(exc)}
+        return record
+
+    @app.post("/api/knowledge/upload")
+    async def upload_knowledge(
+        file: UploadFile = File(...),
+        scope: str = Form("general"),
+        title: str = Form(""),
+        reason: str = Form(""),
+        summarize_now: bool = Form(False, alias="summarize"),
+    ) -> dict:
+        raw_bytes = await file.read()
+        if not raw_bytes:
+            raise HTTPException(status_code=400, detail="Uploaded file is empty")
+        if len(raw_bytes) > 25 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="Uploaded file exceeds 25 MB limit")
+
+        filename = file.filename or "upload.bin"
+        item_id = f"know-{uuid.uuid4().hex[:8]}"
+        try:
+            asset_name = storage.save_knowledge_asset(scope, item_id, filename, raw_bytes)
+            asset_path = storage._knowledge_asset_path(scope, asset_name)
+            extracted_text, source_type = knowledge.extract_file_content(asset_path, filename)
+            record = storage.create_knowledge(
+                {
+                    "id": item_id,
+                    "scope": scope,
+                    "title": title.strip() or Path(filename).name,
+                    "url": "",
+                    "sourceType": source_type,
+                    "reason": reason.strip(),
+                    "content": extracted_text,
+                    "assetPath": asset_name,
+                    "fetchStatus": "ok" if extracted_text else "metadata_only",
+                }
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        if summarize_now:
+            try:
+                record = storage.summarize_knowledge(record["id"])
+            except summarize.SummarizeUnavailable as exc:
+                record = {**record, "summarizeError": str(exc)}
+        return record
+
+    @app.get("/api/knowledge/digests")
+    def list_knowledge_digests(
+        dateFrom: str | None = Query(None),
+        dateTo: str | None = Query(None),
+    ) -> dict:
+        return {
+            "digests": storage.list_knowledge_digests(date_from=dateFrom, date_to=dateTo)
+        }
+
+    @app.post("/api/knowledge/digests/{date_str}/generate")
+    def generate_knowledge_digest(
+        date_str: str, body: GenerateDigestBody | None = None
+    ) -> dict:
+        body = body or GenerateDigestBody()
+        try:
+            return storage.generate_knowledge_digest(
+                date_str,
+                scope=body.scope,
+                provider=body.provider,
+                model=body.model,
+                effort=body.effort,
+            )
+        except summarize.SummarizeUnavailable as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/knowledge/{item_id}/fetch")
+    def fetch_knowledge_item(item_id: str) -> dict:
+        try:
+            existing = storage.get_knowledge(item_id)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="Knowledge item not found") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        url = str(existing.get("url") or "").strip()
+        if not url:
+            raise HTTPException(status_code=400, detail="Knowledge item has no URL to fetch")
+
+        try:
+            fetched = knowledge.fetch_url_content(url)
+            patch: dict = {
+                "content": fetched.get("content") or "",
+                "sourceType": fetched.get("sourceType") or existing.get("sourceType") or "web",
+                "fetchStatus": "ok",
+                "fetchError": "",
+            }
+            if (not existing.get("title") or existing.get("title") == url) and fetched.get("title"):
+                patch["title"] = fetched["title"]
+            return storage.update_knowledge(item_id, patch)
+        except (ValueError, urllib.error.URLError, TimeoutError, OSError) as exc:
+            return storage.update_knowledge(
+                item_id, {"fetchStatus": "failed", "fetchError": str(exc)}
+            )
+
+    @app.post("/api/knowledge/{item_id}/summarize")
+    def summarize_knowledge_item(
+        item_id: str, body: SummarizeKnowledgeBody | None = None
+    ) -> dict:
+        body = body or SummarizeKnowledgeBody()
+        try:
+            return storage.summarize_knowledge(
+                item_id,
+                provider=body.provider,
+                model=body.model,
+                effort=body.effort,
+            )
+        except summarize.SummarizeUnavailable as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="Knowledge item not found") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/knowledge/{item_id}/asset")
+    def get_knowledge_asset(item_id: str) -> FileResponse:
+        try:
+            asset = storage.resolve_knowledge_asset(item_id)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        media_type = mimetypes.guess_type(asset.name)[0] or "application/octet-stream"
+        return FileResponse(asset, media_type=media_type, filename=asset.name)
 
     @app.patch("/api/knowledge/{item_id}")
     def update_knowledge(item_id: str, payload: dict) -> dict:

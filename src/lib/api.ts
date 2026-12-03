@@ -95,7 +95,7 @@ export interface BoardColumn {
 
 export interface BoardAttachment {
   id: string;
-  kind: 'note' | 'meeting' | 'url';
+  kind: 'note' | 'meeting' | 'url' | 'knowledge';
   label: string;
   target: string;
   date?: string;
@@ -305,11 +305,32 @@ export interface KnowledgeItem {
   sourceType: string;
   reason: string;
   summary: string;
+  content?: string;
+  whatIsIt?: string;
+  keyPoints?: string[];
+  howToApply?: string;
+  tags?: string[];
+  suggestedProject?: string;
+  assetPath?: string;
+  fetchStatus?: string;
+  fetchError?: string;
+  summarizeError?: string;
   read: boolean;
   date: string;
   provenance?: InsightsProvenance | null;
   createdAt: number;
   updatedAt: number;
+}
+
+export interface KnowledgeDigest {
+  date: string;
+  interestHeadline: string;
+  digestMarkdown: string;
+  digestBody?: string;
+  interestSignals: string[];
+  itemCount: number;
+  itemIds: string[];
+  provenance?: InsightsProvenance | null;
 }
 
 export interface CliInfo {
@@ -901,4 +922,69 @@ export function apiUpdateKnowledge(
 
 export function apiDeleteKnowledge(itemId: string): Promise<{ deleted: boolean }> {
   return requestJson(`/api/knowledge/${encodeURIComponent(itemId)}`, { method: 'DELETE' });
+}
+
+export function apiCaptureKnowledge(payload: {
+  scope?: string;
+  url?: string;
+  title?: string;
+  reason?: string;
+  content?: string;
+  summary?: string;
+  date?: string;
+  fetchUrl?: boolean;
+  summarize?: boolean;
+}): Promise<KnowledgeItem> {
+  return requestJson('/api/knowledge/capture', jsonInit('POST', payload));
+}
+
+export function apiUploadKnowledge(
+  file: File,
+  opts?: { scope?: string; title?: string; reason?: string; summarize?: boolean }
+): Promise<KnowledgeItem> {
+  const form = new FormData();
+  form.append('file', file, file.name || 'upload.bin');
+  if (opts?.scope) form.append('scope', opts.scope);
+  if (opts?.title) form.append('title', opts.title);
+  if (opts?.reason) form.append('reason', opts.reason);
+  if (opts?.summarize) form.append('summarize', 'true');
+  return requestJson('/api/knowledge/upload', {
+    method: 'POST',
+    body: form
+  });
+}
+
+export function apiFetchKnowledgeContent(itemId: string): Promise<KnowledgeItem> {
+  return requestJson(`/api/knowledge/${encodeURIComponent(itemId)}/fetch`, { method: 'POST' });
+}
+
+export function apiSummarizeKnowledge(
+  itemId: string,
+  opts?: { provider?: string; model?: string; effort?: string }
+): Promise<KnowledgeItem> {
+  return requestJson(
+    `/api/knowledge/${encodeURIComponent(itemId)}/summarize`,
+    jsonInit('POST', opts || {})
+  );
+}
+
+export function apiListKnowledgeDigests(filters?: {
+  dateFrom?: string;
+  dateTo?: string;
+}): Promise<{ digests: KnowledgeDigest[] }> {
+  const params = new URLSearchParams();
+  if (filters?.dateFrom) params.set('dateFrom', filters.dateFrom);
+  if (filters?.dateTo) params.set('dateTo', filters.dateTo);
+  const qs = params.toString();
+  return requestJson(`/api/knowledge/digests${qs ? `?${qs}` : ''}`);
+}
+
+export function apiGenerateKnowledgeDigest(
+  dateStr: string,
+  opts?: { scope?: string; provider?: string; model?: string; effort?: string }
+): Promise<KnowledgeDigest> {
+  return requestJson(
+    `/api/knowledge/digests/${encodeURIComponent(dateStr)}/generate`,
+    jsonInit('POST', opts || {})
+  );
 }

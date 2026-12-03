@@ -17,7 +17,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from . import asr, db, diarize, ocr, privacy, summarize, terms, voiceprint, watcher
+from . import asr, db, diarize, knowledge, ocr, privacy, summarize, terms, voiceprint, watcher
 
 NOTE_EXT = ".md"
 HISTORY_DIR = ".history"
@@ -2044,6 +2044,25 @@ class WorkspaceStorage:
                 return sc, candidate
         raise FileNotFoundError(f"Knowledge item not found: {item_id}")
 
+    def _knowledge_asset_path(self, scope: str, asset_name: str) -> Path:
+        safe_asset = sanitize_name(asset_name, "")
+        if not safe_asset or safe_asset != asset_name.strip():
+            raise ValueError("Invalid knowledge asset path")
+        sdir = self._scope_dir(scope)
+        rel = f"{self._rel(sdir)}/{KNOWLEDGE_SUBDIR}/assets/{safe_asset}"
+        return self.resolve_under_root(rel)
+
+    def get_knowledge(self, item_id: str) -> dict:
+        with self._op_lock:
+            sc, kfile = self._find_knowledge_file(item_id)
+            data = _read_json(kfile, None)
+            if not isinstance(data, dict):
+                raise FileNotFoundError(f"Knowledge item not found: {item_id}")
+            result = dict(data)
+            result["id"] = result.get("id") or kfile.stem
+            result["scope"] = sc
+            return result
+
     def list_knowledge(
         self,
         *,
@@ -2085,6 +2104,41 @@ class WorkspaceStorage:
             )
             return items
 
+    def save_knowledge_asset(
+        self,
+        scope: str,
+        item_id: str,
+        filename: str,
+        raw_bytes: bytes,
+    ) -> str:
+        with self._op_lock:
+            norm_scope = self._normalize_scope(scope)
+            sdir = self._scope_dir(norm_scope)
+            if norm_scope != "general" and not sdir.is_dir():
+                self._create_project_unlocked(norm_scope[len("project:") :])
+            safe_id = sanitize_name(item_id, "")
+            if not safe_id or safe_id != item_id.strip():
+                raise ValueError("Invalid knowledge id")
+            safe_name = sanitize_name(Path(filename or "upload.bin").name, "upload.bin")
+            asset_name = sanitize_name(f"{safe_id}-{safe_name}", f"{safe_id}.bin")
+            target = self._knowledge_asset_path(norm_scope, asset_name)
+            _atomic_write_bytes(target, raw_bytes)
+            return asset_name
+
+    def resolve_knowledge_asset(self, item_id: str) -> Path:
+        with self._op_lock:
+            sc, kfile = self._find_knowledge_file(item_id)
+            data = _read_json(kfile, {})
+            if not isinstance(data, dict):
+                raise FileNotFoundError(item_id)
+            asset_name = str(data.get("assetPath") or "").strip()
+            if not asset_name:
+                raise FileNotFoundError("Knowledge item has no asset")
+            target = self._knowledge_asset_path(sc, asset_name)
+            if not target.is_file():
+                raise FileNotFoundError(f"Asset file not found: {asset_name}")
+            return target
+
     def create_knowledge(self, payload: dict) -> dict:
         with self._op_lock:
             scope = self._normalize_scope(payload.get("scope", "general"))
@@ -2098,7 +2152,7 @@ class WorkspaceStorage:
                 f"know-{uuid.uuid4().hex[:8]}",
             )
             now = _now_ms()
-            record = {
+            record: dict = {
                 "id": kid,
                 "scope": scope,
                 "title": str(payload.get("title") or payload.get("url") or "Untitled"),
@@ -2112,6 +2166,19 @@ class WorkspaceStorage:
                 "createdAt": now,
                 "updatedAt": now,
             }
+            for opt_key in (
+                "content",
+                "whatIsIt",
+                "keyPoints",
+                "howToApply",
+                "tags",
+                "suggestedProject",
+                "assetPath",
+                "fetchStatus",
+                "fetchError",
+            ):
+                if opt_key in payload and payload[opt_key] is not None:
+                    record[opt_key] = payload[opt_key]
             _atomic_write_json(kdir / f"{kid}.json", record)
             return record
 
@@ -2130,6 +2197,15 @@ class WorkspaceStorage:
                 "read",
                 "date",
                 "provenance",
+                "content",
+                "whatIsIt",
+                "keyPoints",
+                "howToApply",
+                "tags",
+                "suggestedProject",
+                "assetPath",
+                "fetchStatus",
+                "fetchError",
             ):
                 if key in patch and patch[key] is not None:
                     data[key] = patch[key]
@@ -2140,7 +2216,17 @@ class WorkspaceStorage:
 
     def delete_knowledge(self, item_id: str) -> None:
         with self._op_lock:
-            _, kfile = self._find_knowledge_file(item_id)
+            sc, kfile = self._find_knowledge_file(item_id)
+            data = _read_json(kfile, {})
+            if isinstance(data, dict):
+                asset_name = str(data.get("assetPath") or "").strip()
+                if asset_name:
+                    try:
+                        asset_file = self._knowledge_asset_path(sc, asset_name)
+                        if asset_file.is_file():
+                            asset_file.unlink()
+                    except (ValueError, OSError):
+                        pass
             kfile.unlink()
 
     def move_knowledge(self, item_id: str, target_scope: str) -> dict:
@@ -2154,6 +2240,18 @@ class WorkspaceStorage:
                 self._create_project_unlocked(norm_target[len("project:") :])
             target_kdir = target_sdir / KNOWLEDGE_SUBDIR
             target_kdir.mkdir(parents=True, exist_ok=True)
+            data = _read_json(kfile, {})
+            if isinstance(data, dict):
+                asset_name = str(data.get("assetPath") or "").strip()
+                if asset_name:
+                    try:
+                        old_asset = self._knowledge_asset_path(old_scope, asset_name)
+                        if old_asset.is_file():
+                            new_asset = self._knowledge_asset_path(norm_target, asset_name)
+                            new_asset.parent.mkdir(parents=True, exist_ok=True)
+                            shutil.move(str(old_asset), str(new_asset))
+                    except ValueError:
+                        pass
             target_file = target_kdir / kfile.name
             shutil.move(str(kfile), str(target_file))
             data = _read_json(target_file, {})
@@ -2161,6 +2259,131 @@ class WorkspaceStorage:
             data["updatedAt"] = _now_ms()
             _atomic_write_json(target_file, data)
             return data
+
+    def summarize_knowledge(
+        self,
+        item_id: str,
+        *,
+        provider: str | None = None,
+        model: str | None = None,
+        effort: str | None = None,
+    ) -> dict:
+        with self._op_lock:
+            sc, kfile = self._find_knowledge_file(item_id)
+            data = _read_json(kfile, None)
+            if not isinstance(data, dict):
+                raise FileNotFoundError(item_id)
+            item = dict(data)
+            item["id"] = item.get("id") or kfile.stem
+            item["scope"] = sc
+            ai_cfg = self.get_settings().get("aiDefaults", {}).get("knowledge", {})
+            chosen_provider = (
+                provider if provider is not None else str(ai_cfg.get("provider", "lms"))
+            )
+            chosen_model = model if model is not None else str(ai_cfg.get("model", ""))
+            chosen_effort = effort if effort is not None else str(ai_cfg.get("effort", "medium"))
+            project_slugs = [
+                p["slug"]
+                for p in self.list_projects(include_hidden=False)
+                if isinstance(p, dict) and p.get("slug")
+            ]
+
+        result = knowledge.summarize_knowledge_item(
+            item,
+            project_slugs,
+            provider=chosen_provider,
+            model=chosen_model,
+            effort=chosen_effort,
+        )
+
+        with self._op_lock:
+            sc2, kfile2 = self._find_knowledge_file(item_id)
+            latest = _read_json(kfile2, {})
+            if not isinstance(latest, dict):
+                raise FileNotFoundError(item_id)
+            latest["summary"] = result["summary"]
+            latest["whatIsIt"] = result["whatIsIt"]
+            latest["keyPoints"] = result["keyPoints"]
+            latest["howToApply"] = result["howToApply"]
+            latest["tags"] = result["tags"]
+            latest["suggestedProject"] = result["suggestedProject"]
+            latest["provenance"] = result["provenance"]
+            latest["scope"] = sc2
+            latest["updatedAt"] = _now_ms()
+            _atomic_write_json(kfile2, latest)
+            return latest
+
+    def _digests_dir(self) -> Path:
+        return self.resolve_under_root(f"{GENERAL_DIR}/{KNOWLEDGE_SUBDIR}/digests")
+
+    def list_knowledge_digests(
+        self,
+        *,
+        date_from: str | None = None,
+        date_to: str | None = None,
+    ) -> list[dict]:
+        with self._op_lock:
+            ddir = self._digests_dir()
+            if not ddir.is_dir():
+                return []
+            digests: list[dict] = []
+            for entry in ddir.iterdir():
+                if not entry.is_file() or entry.suffix.lower() != ".json":
+                    continue
+                data = _read_json(entry, None)
+                if not isinstance(data, dict):
+                    continue
+                d = str(data.get("date") or entry.stem)
+                if date_from and d < date_from:
+                    continue
+                if date_to and d > date_to:
+                    continue
+                record = dict(data)
+                record["date"] = d
+                digests.append(record)
+            digests.sort(key=lambda item: str(item.get("date") or ""), reverse=True)
+            return digests
+
+    def generate_knowledge_digest(
+        self,
+        date_str: str,
+        *,
+        scope: str = "all",
+        provider: str | None = None,
+        model: str | None = None,
+        effort: str | None = None,
+    ) -> dict:
+        if not knowledge.DATE_RE.match(date_str):
+            raise ValueError(f"Invalid date format (expected YYYY-MM-DD): {date_str}")
+        items = self.list_knowledge(scope=scope, date=date_str, include_hidden=False)
+        if not items:
+            raise ValueError("No knowledge items for this date")
+        with self._op_lock:
+            ai_cfg = self.get_settings().get("aiDefaults", {}).get("knowledge", {})
+            chosen_provider = (
+                provider if provider is not None else str(ai_cfg.get("provider", "lms"))
+            )
+            chosen_model = model if model is not None else str(ai_cfg.get("model", ""))
+            chosen_effort = effort if effort is not None else str(ai_cfg.get("effort", "medium"))
+
+        digest = knowledge.generate_daily_digest(
+            date_str,
+            items,
+            provider=chosen_provider,
+            model=chosen_model,
+            effort=chosen_effort,
+        )
+
+        with self._op_lock:
+            json_path = self.resolve_under_root(
+                f"{GENERAL_DIR}/{KNOWLEDGE_SUBDIR}/digests/{date_str}.json"
+            )
+            md_path = self.resolve_under_root(
+                f"{GENERAL_DIR}/{KNOWLEDGE_SUBDIR}/digests/{date_str}.md"
+            )
+            _atomic_write_json(json_path, digest)
+            _atomic_write_text(md_path, digest["digestMarkdown"])
+            return digest
 
     # ---------- Smart Sync, Provenance & Scope-Isolated Assistant ----------
 

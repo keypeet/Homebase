@@ -203,6 +203,11 @@ export function InsightsView({
       onNotice(`เปิดหมวดประชุม: ${link.label}`);
       return;
     }
+    if (link.kind === 'knowledge') {
+      onSelectSection('knowledge');
+      onNotice(`เปิดคลังความรู้: ${link.label}`);
+      return;
+    }
     const found = notes.find((n) => n.path === link.target);
     if (found) {
       onOpenNote(found);
