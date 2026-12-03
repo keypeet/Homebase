@@ -256,13 +256,37 @@ def _parse_caption_xml(xml_text: str) -> str:
     return "\n".join(chunks)[:MAX_CONTENT_CHARS]
 
 
+def _format_fetch_error(exc: Exception) -> str:
+    """Format HTTP, network, or validation exceptions into clear Thai warning messages."""
+    if isinstance(exc, urllib.error.HTTPError):
+        code = exc.code
+        if code in {401, 403}:
+            return f"เว็บปฏิเสธการเข้าถึง (HTTP {code} — อาจติดล็อกอินหรือ paywall)"
+        if code == 404:
+            return "ไม่พบหน้าเว็บ (HTTP 404)"
+        if code == 429:
+            return "ถูกจำกัดคำขอชั่วคราว (HTTP 429)"
+        return f"โหลดหน้าเว็บไม่สำเร็จ (HTTP {code})"
+    if isinstance(exc, TimeoutError):
+        return "หมดเวลาเชื่อมต่อหน้าเว็บ"
+    if isinstance(exc, urllib.error.URLError):
+        return f"เชื่อมต่อหน้าเว็บไม่สำเร็จ ({exc.reason})"
+    if isinstance(exc, OSError):
+        return f"เชื่อมต่อหน้าเว็บไม่สำเร็จ ({exc})"
+    return str(exc)
+
+
 def fetch_youtube_content(url: str, *, timeout: int = 15) -> dict:
-    """Fetch YouTube title via oEmbed and transcript captions when available."""
+    """Fetch YouTube title via oEmbed and transcript captions with clear status/reason."""
     safe_url = _validate_public_http_url(url)
     vid = extract_youtube_video_id(safe_url)
     title = ""
     description = ""
     content = ""
+    oembed_err: Exception | None = None
+    watch_err: Exception | None = None
+    caption_err: Exception | None = None
+    tracks_found = False
 
     oembed_url = (
         "https://www.youtube.com/oembed?url="
@@ -277,8 +301,8 @@ def fetch_youtube_content(url: str, *, timeout: int = 15) -> dict:
             author = str(meta.get("author_name") or "").strip()
             if author:
                 description = f"YouTube · {author}"
-    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, ValueError):
-        pass
+    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, ValueError) as exc:
+        oembed_err = exc
 
     watch_url = f"https://www.youtube.com/watch?v={vid}" if vid else safe_url
     try:
@@ -291,19 +315,53 @@ def fetch_youtube_content(url: str, *, timeout: int = 15) -> dict:
         tracks = _parse_caption_tracks(watch_html)
         track = _pick_caption_track(tracks)
         if track:
+            tracks_found = True
             caption_url = html.unescape(str(track.get("baseUrl") or ""))
             if caption_url:
-                _validate_public_http_url(caption_url)
-                cap_bytes, cap_ctype = _http_get_bytes(caption_url, timeout=timeout)
-                content = _parse_caption_xml(_decode_bytes(cap_bytes, cap_ctype))
-    except (urllib.error.URLError, TimeoutError, OSError, ET.ParseError, ValueError):
-        pass
+                try:
+                    _validate_public_http_url(caption_url)
+                    cap_bytes, cap_ctype = _http_get_bytes(caption_url, timeout=timeout)
+                    content = _parse_caption_xml(_decode_bytes(cap_bytes, cap_ctype))
+                except (
+                    urllib.error.URLError,
+                    TimeoutError,
+                    OSError,
+                    ET.ParseError,
+                    ValueError,
+                ) as exc:
+                    caption_err = exc
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+        watch_err = exc
+
+    fetch_status = "ok"
+    fetch_error = ""
+    if content:
+        fetch_status = "ok"
+    elif not title and oembed_err is not None and watch_err is not None:
+        fetch_status = "failed"
+        fetch_error = f"โหลดข้อมูลคลิป YouTube ไม่สำเร็จ ({_format_fetch_error(watch_err)})"
+    elif watch_err is not None:
+        fetch_status = "partial"
+        fetch_error = (
+            f"ดึงหน้าคลิป YouTube เพื่อหาซับไม่สำเร็จ ({_format_fetch_error(watch_err)})"
+        )
+    elif caption_err is not None:
+        fetch_status = "partial"
+        fetch_error = f"ดึงซับไตเติล YouTube ไม่สำเร็จ ({_format_fetch_error(caption_err)})"
+    elif not tracks_found:
+        fetch_status = "partial"
+        fetch_error = "ไม่พบซับไตเติล/คำบรรยายอัตโนมัติในคลิปนี้ (เก็บได้เฉพาะชื่อคลิป)"
+    else:
+        fetch_status = "partial"
+        fetch_error = "ไฟล์ซับไตเติลของคลิปนี้ว่างเปล่า (เก็บได้เฉพาะชื่อคลิป)"
 
     return {
         "title": title or safe_url,
         "description": description,
         "content": content,
         "sourceType": "youtube",
+        "fetchStatus": fetch_status,
+        "fetchError": fetch_error,
     }
 
 
@@ -323,11 +381,15 @@ def fetch_url_content(url: str, *, timeout: int = 15) -> dict:
         first_line = next(
             (ln.lstrip("# ").strip() for ln in cleaned.splitlines() if ln.strip()), ""
         )
+        status = "ok" if cleaned else "empty"
+        err = "" if cleaned else "ไฟล์ข้อความจากลิงก์นี้ว่างเปล่า"
         return {
             "title": first_line[:120] or safe_url,
             "description": "",
             "content": cleaned,
             "sourceType": source_type,
+            "fetchStatus": status,
+            "fetchError": err,
         }
 
     parser = _ReadableHTMLParser()
@@ -337,30 +399,78 @@ def fetch_url_content(url: str, *, timeout: int = 15) -> dict:
     body = parser.extracted_text()
     if description and description not in body:
         body = f"{description}\n\n{body}".strip()[:MAX_CONTENT_CHARS]
+
+    if not body or (len(body.strip()) < 20 and not description):
+        return {
+            "title": title,
+            "description": description,
+            "content": body,
+            "sourceType": source_type,
+            "fetchStatus": "empty",
+            "fetchError": (
+                "หน้าเว็บนี้ไม่มีข้อความที่อ่านได้โดยตรง (อาจต้องรัน JavaScript หรือติดล็อกอิน)"
+            ),
+        }
+
     return {
         "title": title,
         "description": description,
         "content": body,
         "sourceType": source_type,
+        "fetchStatus": "ok",
+        "fetchError": "",
     }
 
 
-def extract_file_content(file_path: Path, filename: str) -> tuple[str, str]:
-    """Extract text content and detect sourceType from an uploaded file."""
+def extract_file_content(file_path: Path, filename: str) -> tuple[str, str, str, str]:
+    """Extract text, sourceType, fetchStatus, and fetchError from an uploaded file."""
     source_type = detect_source_type("", filename)
     ext = Path(filename).suffix.lower()
     if ext in TEXT_EXTS:
-        text = file_path.read_text(encoding="utf-8", errors="replace")[:MAX_TEXT_FILE_CHARS]
-        return text.strip(), "note"
+        text = file_path.read_text(encoding="utf-8", errors="replace")[:MAX_TEXT_FILE_CHARS].strip()
+        if not text:
+            return "", "note", "empty", "ไฟล์ข้อความว่างเปล่า"
+        return text, "note", "ok", ""
     if ext in IMAGE_EXTS:
         try:
-            text = ocr.read_png(file_path.read_bytes())
-            return text.strip(), "image"
-        except (ocr.OcrUnavailable, ValueError, OSError):
-            return "", "image"
+            text = ocr.read_png(file_path.read_bytes()).strip()
+        except ocr.OcrUnavailable as exc:
+            return "", "image", "failed", f"โมเดล OCR ยังไม่พร้อมใช้งาน ({exc})"
+        except (ValueError, OSError) as exc:
+            return "", "image", "failed", f"อ่านไฟล์ภาพไม่สำเร็จ ({exc})"
+        if not text:
+            return (
+                "",
+                "image",
+                "empty",
+                "ไม่พบตัวหนังสือในภาพนี้ (เช่น ภาพกราฟหรือรูปถ่าย)",
+            )
+        return text, "image", "ok", ""
     if ext == ".pdf":
-        return "", "pdf"
-    return "", source_type
+        try:
+            from pypdf import PdfReader
+
+            reader = PdfReader(str(file_path))
+            if reader.is_encrypted:
+                return (
+                    "",
+                    "pdf",
+                    "failed",
+                    "ไฟล์ PDF ติดรหัสผ่าน ไม่สามารถอ่านข้อความได้",
+                )
+            pages = [(page.extract_text() or "").strip() for page in reader.pages]
+            text = "\n\n".join(p for p in pages if p).strip()[:MAX_TEXT_FILE_CHARS]
+        except Exception as exc:
+            return "", "pdf", "failed", f"อ่านไฟล์ PDF ไม่สำเร็จ ({exc})"
+        if not text:
+            return (
+                "",
+                "pdf",
+                "empty",
+                "ไม่พบข้อความในไฟล์ PDF นี้ (อาจเป็นไฟล์สแกนภาพ ซึ่งรุ่นต้นแบบยังไม่รัน OCR หน้า PDF)",
+            )
+        return text, "pdf", "ok", ""
+    return "", source_type, "empty", "ไม่รองรับการอ่านข้อความจากไฟล์นามสกุลนี้"
 
 
 def _strip_json_fences(raw: str) -> str:

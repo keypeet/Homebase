@@ -2356,6 +2356,19 @@ button.keyframe-16x9 {
   border-radius: var(--r-pill);
 }
 
+.k-fetch-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #92400e;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
 .k-card-actions {
   display: flex;
   align-items: center;

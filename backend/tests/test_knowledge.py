@@ -244,3 +244,122 @@ def test_knowledge_capture_upload_summarize_and_digest_api(
     assert list_res.status_code == 200
     assert len(list_res.json()["digests"]) == 1
     assert list_res.json()["digests"][0]["date"] == "2026-12-03"
+
+
+def _minimal_text_pdf(text: str) -> bytes:
+    """Build a minimal valid single-page PDF containing readable ASCII text."""
+    stream = f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET".encode("latin-1")
+    objs = [
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+        (
+            b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n"
+        ),
+        (
+            f"4 0 obj\n<< /Length {len(stream)} >>\nstream\n".encode("latin-1")
+            + stream
+            + b"\nendstream\nendobj\n"
+        ),
+        b"5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for obj in objs:
+        offsets.append(len(out))
+        out.extend(obj)
+    xref_pos = len(out)
+    out.extend(f"xref\n0 {len(offsets)}\n0000000000 65535 f \n".encode("latin-1"))
+    for off in offsets[1:]:
+        out.extend(f"{off:010d} 00000 n \n".encode("latin-1"))
+    out.extend(
+        f"trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode(
+            "latin-1"
+        )
+    )
+    return bytes(out)
+
+
+def test_knowledge_extraction_warnings_and_pdf_reader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import io
+    import urllib.error
+
+    from pypdf import PdfWriter
+
+    # 1. Web JS-only / empty page returns fetchStatus='empty' with Thai reason
+    def fake_js_only(req, timeout=15):
+        return _FakeHttpResponse(b"<html><head><title>App</title></head><body></body></html>")
+
+    monkeypatch.setattr(knowledge.urllib.request, "urlopen", fake_js_only)
+    empty_web = knowledge.fetch_url_content("https://example.com/spa")
+    assert empty_web["fetchStatus"] == "empty"
+    assert "JavaScript" in empty_web["fetchError"]
+
+    # 2. YouTube without captions -> partial; YouTube fully unreachable -> failed
+    def fake_yt_no_subs(req, timeout=15):
+        url = req.full_url if hasattr(req, "full_url") else str(req)
+        if "oembed" in url:
+            return _FakeHttpResponse(json.dumps({"title": "No Sub Video"}).encode())
+        return _FakeHttpResponse(b"<html><body>No captions here</body></html>")
+
+    monkeypatch.setattr(knowledge.urllib.request, "urlopen", fake_yt_no_subs)
+    yt_partial = knowledge.fetch_youtube_content("https://www.youtube.com/watch?v=nosubs123")
+    assert yt_partial["fetchStatus"] == "partial"
+    assert "ไม่พบซับไตเติล" in yt_partial["fetchError"]
+
+    def fake_yt_down(req, timeout=15):
+        raise urllib.error.URLError("network down")
+
+    monkeypatch.setattr(knowledge.urllib.request, "urlopen", fake_yt_down)
+    yt_failed = knowledge.fetch_youtube_content("https://www.youtube.com/watch?v=down12345")
+    assert yt_failed["fetchStatus"] == "failed"
+    assert "YouTube" in yt_failed["fetchError"]
+
+    # 3. Image OCR empty vs OcrUnavailable
+    img_path = tmp_path / "chart.png"
+    img_path.write_bytes(b"\x89PNG\r\n\x1a\nfake")
+
+    monkeypatch.setattr(ocr, "read_png", lambda _data: "")
+    txt, stype, status, err = knowledge.extract_file_content(img_path, "chart.png")
+    assert (txt, stype, status) == ("", "image", "empty")
+    assert "ไม่พบตัวหนังสือ" in err
+
+    def raise_ocr_unavail(_data):
+        raise ocr.OcrUnavailable("OCR model missing")
+
+    monkeypatch.setattr(ocr, "read_png", raise_ocr_unavail)
+    txt2, stype2, status2, err2 = knowledge.extract_file_content(img_path, "chart.png")
+    assert (txt2, stype2, status2) == ("", "image", "failed")
+    assert "โมเดล OCR" in err2
+
+    # 4. PDF upload: text PDF succeeds, blank-page PDF returns empty with clear warning
+    app = create_app(data_root=tmp_path)
+    client = TestClient(app)
+
+    text_pdf_res = client.post(
+        "/api/knowledge/upload",
+        data={"scope": "general", "reason": "ใช้อ้างอิง"},
+        files={"file": ("guide.pdf", _minimal_text_pdf("PlainMark PDF Test"), "application/pdf")},
+    )
+    assert text_pdf_res.status_code == 200
+    text_pdf_item = text_pdf_res.json()
+    assert text_pdf_item["sourceType"] == "pdf"
+    assert text_pdf_item["fetchStatus"] == "ok"
+    assert "PlainMark PDF Test" in text_pdf_item["content"]
+
+    blank_writer = PdfWriter()
+    blank_writer.add_blank_page(width=200, height=200)
+    buf = io.BytesIO()
+    blank_writer.write(buf)
+    blank_pdf_res = client.post(
+        "/api/knowledge/upload",
+        data={"scope": "general", "reason": "เก็บไว้อ่าน"},
+        files={"file": ("scan.pdf", buf.getvalue(), "application/pdf")},
+    )
+    assert blank_pdf_res.status_code == 200
+    blank_pdf_item = blank_pdf_res.json()
+    assert blank_pdf_item["sourceType"] == "pdf"
+    assert blank_pdf_item["fetchStatus"] == "empty"
+    assert "สแกนภาพ" in blank_pdf_item["fetchError"]

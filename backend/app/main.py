@@ -870,7 +870,8 @@ def create_app(data_root: Path | None = None) -> FastAPI:
         if body.fetchUrl and url:
             try:
                 fetched = knowledge.fetch_url_content(url)
-                fetch_status = "ok"
+                fetch_status = str(fetched.get("fetchStatus") or "ok")
+                fetch_error = str(fetched.get("fetchError") or "")
                 source_type = str(fetched.get("sourceType") or source_type)
                 if not title:
                     title = str(fetched.get("title") or "").strip()
@@ -878,7 +879,7 @@ def create_app(data_root: Path | None = None) -> FastAPI:
                     content = str(fetched.get("content") or "").strip()
             except (ValueError, urllib.error.URLError, TimeoutError, OSError) as exc:
                 fetch_status = "failed"
-                fetch_error = str(exc)
+                fetch_error = knowledge._format_fetch_error(exc)
 
         if not url and not title and not content:
             raise HTTPException(status_code=400, detail="Provide a URL, title, or content")
@@ -930,7 +931,9 @@ def create_app(data_root: Path | None = None) -> FastAPI:
         try:
             asset_name = storage.save_knowledge_asset(scope, item_id, filename, raw_bytes)
             asset_path = storage._knowledge_asset_path(scope, asset_name)
-            extracted_text, source_type = knowledge.extract_file_content(asset_path, filename)
+            extracted_text, source_type, fetch_status, fetch_error = knowledge.extract_file_content(
+                asset_path, filename
+            )
             record = storage.create_knowledge(
                 {
                     "id": item_id,
@@ -941,7 +944,8 @@ def create_app(data_root: Path | None = None) -> FastAPI:
                     "reason": reason.strip(),
                     "content": extracted_text,
                     "assetPath": asset_name,
-                    "fetchStatus": "ok" if extracted_text else "metadata_only",
+                    "fetchStatus": fetch_status,
+                    "fetchError": fetch_error,
                 }
             )
         except ValueError as exc:
@@ -999,15 +1003,16 @@ def create_app(data_root: Path | None = None) -> FastAPI:
             patch: dict = {
                 "content": fetched.get("content") or "",
                 "sourceType": fetched.get("sourceType") or existing.get("sourceType") or "web",
-                "fetchStatus": "ok",
-                "fetchError": "",
+                "fetchStatus": str(fetched.get("fetchStatus") or "ok"),
+                "fetchError": str(fetched.get("fetchError") or ""),
             }
             if (not existing.get("title") or existing.get("title") == url) and fetched.get("title"):
                 patch["title"] = fetched["title"]
             return storage.update_knowledge(item_id, patch)
         except (ValueError, urllib.error.URLError, TimeoutError, OSError) as exc:
             return storage.update_knowledge(
-                item_id, {"fetchStatus": "failed", "fetchError": str(exc)}
+                item_id,
+                {"fetchStatus": "failed", "fetchError": knowledge._format_fetch_error(exc)},
             )
 
     @app.post("/api/knowledge/{item_id}/summarize")

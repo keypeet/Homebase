@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   BookOpen,
   CheckCircle2,
   ChevronDown,
@@ -156,8 +157,14 @@ export function KnowledgeView({ onNotice }: KnowledgeViewProps) {
       setClipText('');
       if (created.summarizeError) {
         onNotice(`บันทึก "${created.title}" แล้ว (ย่อย AI ยังไม่พร้อม: ${created.summarizeError})`);
-      } else if (created.fetchStatus === 'failed') {
-        onNotice(`บันทึก "${created.title}" แล้ว แต่ดึงเนื้อหาไม่สำเร็จ`);
+      } else if (
+        created.fetchStatus === 'failed' ||
+        created.fetchStatus === 'partial' ||
+        created.fetchStatus === 'empty'
+      ) {
+        onNotice(
+          `บันทึก "${created.title}" แล้ว (${created.fetchError || 'ดึงเนื้อหาได้ไม่ครบ'})`
+        );
       } else {
         onNotice(`บันทึก "${created.title}" ลงคลังความรู้แล้ว`);
       }
@@ -182,6 +189,14 @@ export function KnowledgeView({ onNotice }: KnowledgeViewProps) {
       setTitle('');
       if (created.summarizeError) {
         onNotice(`อัปโหลด "${created.title}" แล้ว (ย่อย AI ยังไม่พร้อม: ${created.summarizeError})`);
+      } else if (
+        created.fetchStatus === 'failed' ||
+        created.fetchStatus === 'partial' ||
+        created.fetchStatus === 'empty'
+      ) {
+        onNotice(
+          `อัปโหลด "${created.title}" แล้ว (${created.fetchError || 'อ่านเนื้อหาจากไฟล์ไม่ได้'})`
+        );
       } else {
         onNotice(`อัปโหลด "${created.title}" ลงคลังความรู้แล้ว`);
       }
@@ -652,10 +667,30 @@ export function KnowledgeView({ onNotice }: KnowledgeViewProps) {
                               <span className="knowledge-reason-pill">{item.reason}</span>
                             )}
                             <span className="rail-count">{item.sourceType || 'web'}</span>
-                            {item.fetchStatus === 'failed' && (
-                              <span className="k-status-warn">ดึงเว็บไม่สำเร็จ</span>
-                            )}
                           </div>
+
+                          {(item.fetchStatus === 'failed' ||
+                            item.fetchStatus === 'partial' ||
+                            item.fetchStatus === 'empty' ||
+                            Boolean(item.fetchError)) && (
+                            <div className="k-fetch-warning" role="status">
+                              <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 1 }} />
+                              <div>
+                                <strong>
+                                  {item.fetchStatus === 'partial'
+                                    ? 'อ่านเนื้อหาได้ไม่ครบ'
+                                    : item.fetchStatus === 'empty'
+                                      ? 'ไม่พบข้อความที่อ่านได้'
+                                      : 'ดึงเนื้อหาไม่สำเร็จ'}
+                                  :
+                                </strong>{' '}
+                                <span>
+                                  {item.fetchError ||
+                                    'ไม่สามารถอ่านเนื้อหาอัตโนมัติได้ สามารถวาง Quick Clip เพิ่มเองได้'}
+                                </span>
+                              </div>
+                            </div>
+                          )}
 
                           {/* Tier-1 Beginner-Friendly 3-Box Explainer */}
                           {has3Box ? (
@@ -737,7 +772,11 @@ export function KnowledgeView({ onNotice }: KnowledgeViewProps) {
                               <Sparkles size={12} /> {isSummarizing ? 'กำลังย่อย…' : 'ย่อยด้วย AI'}
                             </button>
 
-                            {item.url && (!item.content || item.fetchStatus === 'failed') && (
+                            {item.url &&
+                              (item.fetchStatus === 'failed' ||
+                                item.fetchStatus === 'partial' ||
+                                item.fetchStatus === 'empty' ||
+                                !item.content) && (
                               <button
                                 type="button"
                                 className="v5-btn k-mini-btn"

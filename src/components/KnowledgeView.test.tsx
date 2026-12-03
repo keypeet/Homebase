@@ -152,4 +152,49 @@ describe('KnowledgeView (Phase 3)', () => {
       expect(savedBoardBody).not.toBeNull();
     });
   });
+
+  it('shows clear warning banner with reason when extraction is failed, partial, or empty', async () => {
+    const warnItems = [
+      {
+        ...baseItem,
+        id: 'warn-web',
+        title: 'JS Page',
+        fetchStatus: 'failed',
+        fetchError: 'เว็บปฏิเสธการเข้าถึง (HTTP 403 — อาจติดล็อกอินหรือ paywall)'
+      },
+      {
+        ...baseItem,
+        id: 'warn-yt',
+        sourceType: 'youtube',
+        title: 'Clip No Subs',
+        fetchStatus: 'partial',
+        fetchError: 'ไม่พบซับไตเติล/คำบรรยายอัตโนมัติในคลิปนี้ (เก็บได้เฉพาะชื่อคลิป)'
+      },
+      {
+        ...baseItem,
+        id: 'warn-img',
+        sourceType: 'image',
+        url: '',
+        title: 'chart.png',
+        fetchStatus: 'empty',
+        fetchError: 'ไม่พบตัวหนังสือในภาพนี้ (เช่น ภาพกราฟหรือรูปถ่าย)'
+      }
+    ];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/knowledge/digests')) {
+          return new Response(JSON.stringify({ digests: [] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ items: warnItems }), { status: 200 });
+      })
+    );
+
+    render(<KnowledgeView onNotice={vi.fn()} />);
+    await screen.findByText(/เว็บปฏิเสธการเข้าถึง/);
+    expect(screen.getByText(/ไม่พบซับไตเติล\/คำบรรยายอัตโนมัติในคลิปนี้/)).toBeTruthy();
+    expect(screen.getByText(/ไม่พบตัวหนังสือในภาพนี้/)).toBeTruthy();
+  });
 });
