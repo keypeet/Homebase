@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { KnowledgeView } from './KnowledgeView';
 import { useNotesStore } from '../store/notesStore';
@@ -19,6 +19,7 @@ const baseItem = {
 
 describe('KnowledgeView (Phase 3)', () => {
   beforeEach(() => {
+    cleanup();
     vi.restoreAllMocks();
     useNotesStore.setState({
       activeScope: 'all',
@@ -196,5 +197,27 @@ describe('KnowledgeView (Phase 3)', () => {
     await screen.findByText(/เว็บปฏิเสธการเข้าถึง/);
     expect(screen.getByText(/ไม่พบซับไตเติล\/คำบรรยายอัตโนมัติในคลิปนี้/)).toBeTruthy();
     expect(screen.getByText(/ไม่พบตัวหนังสือในภาพนี้/)).toBeTruthy();
+  });
+
+  it('toggles capture card open and collapsed', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/knowledge/digests')) {
+          return new Response(JSON.stringify({ digests: [] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ items: [] }), { status: 200 });
+      })
+    );
+
+    render(<KnowledgeView onNotice={vi.fn()} />);
+    await screen.findByPlaceholderText(/วางลิงก์/i);
+
+    fireEvent.click(screen.getByRole('button', { name: /พับเก็บ/i }));
+    expect(screen.queryByPlaceholderText(/วางลิงก์/i)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: /เปิดฟอร์มเก็บความรู้/i }));
+    expect(screen.getByPlaceholderText(/วางลิงก์/i)).toBeTruthy();
   });
 });

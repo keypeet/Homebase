@@ -85,6 +85,7 @@ export function KnowledgeView({ onNotice }: KnowledgeViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
 
   // Quick Capture form
+  const [captureOpen, setCaptureOpen] = useState(true);
   const [url, setUrl] = useState('');
   const [title, setTitle] = useState('');
   const [reason, setReason] = useState(REASON_CHIPS[0]);
@@ -319,8 +320,11 @@ export function KnowledgeView({ onNotice }: KnowledgeViewProps) {
   return (
     <div className="v5-scroll-page" data-testid="knowledge-view">
       <div className="knowledge-container">
-        {/* Clean Quick Capture Card (max-width 960px) */}
-        <form className="knowledge-capture-card" onSubmit={(e) => void handleCapture(e)}>
+        {/* Clean Quick Capture Card (full width matching cards below, collapsible) */}
+        <form
+          className={`knowledge-capture-card${captureOpen ? '' : ' is-collapsed'}`}
+          onSubmit={(e) => void handleCapture(e)}
+        >
           <div className="sticky-board-header">
             <div>
               <h2 style={{ margin: 0, fontSize: 17 }}>ความรู้</h2>
@@ -329,109 +333,133 @@ export function KnowledgeView({ onNotice }: KnowledgeViewProps) {
               </span>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".md,.txt,.png,.jpg,.jpeg,.webp,.pdf"
-                style={{ display: 'none' }}
-                onChange={(e) => void handleFileUpload(e.target.files?.[0])}
-              />
+              {captureOpen && (
+                <>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".md,.txt,.png,.jpg,.jpeg,.webp,.pdf"
+                    style={{ display: 'none' }}
+                    onChange={(e) => void handleFileUpload(e.target.files?.[0])}
+                  />
+                  <button
+                    type="button"
+                    className="v5-btn"
+                    disabled={uploading}
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    <Upload size={13} /> {uploading ? 'กำลังอัปโหลด…' : 'อัปโหลดไฟล์'}
+                  </button>
+                  <button
+                    type="button"
+                    className="v5-btn"
+                    onClick={() => setShowClipBox((v) => !v)}
+                  >
+                    <Paperclip size={13} /> {showClipBox ? 'ซ่อน Quick Clip' : 'แนบข้อความ'}
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 className="v5-btn"
-                disabled={uploading}
-                onClick={() => fileInputRef.current?.click()}
+                aria-expanded={captureOpen}
+                onClick={() => setCaptureOpen((v) => !v)}
               >
-                <Upload size={13} /> {uploading ? 'กำลังอัปโหลด…' : 'อัปโหลดไฟล์'}
-              </button>
-              <button
-                type="button"
-                className="v5-btn"
-                onClick={() => setShowClipBox((v) => !v)}
-              >
-                <Paperclip size={13} /> {showClipBox ? 'ซ่อน Quick Clip' : 'แนบข้อความ'}
+                {captureOpen ? (
+                  <>
+                    <ChevronUp size={13} /> พับเก็บ
+                  </>
+                ) : (
+                  <>
+                    <ChevronDown size={13} /> เปิดฟอร์มเก็บความรู้
+                  </>
+                )}
               </button>
             </div>
           </div>
 
-          <div className="knowledge-capture-row">
-            <input
-              className="settings-input"
-              style={{ flex: 2 }}
-              placeholder="วางลิงก์ (URL / YouTube / GitHub / บทความ)…"
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-            />
-            <input
-              className="settings-input"
-              style={{ flex: 1.3 }}
-              placeholder="ชื่อเรื่อง (ไม่บังคับ — ดึงจากเว็บได้)…"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-            />
-            <select
-              className="settings-select"
-              aria-label="เลือกโปรเจคปลายทาง"
-              value={targetScope}
-              onChange={(e) => setTargetScope(e.target.value)}
-            >
-              <option value="general">ทั่วไป (General)</option>
-              {projects
-                .filter((p) => !p.hidden)
-                .map((p) => (
-                  <option key={p.slug} value={`project:${p.slug}`}>
-                    {p.name}
-                  </option>
+          {captureOpen && (
+            <>
+              <div className="knowledge-capture-row">
+                <input
+                  className="settings-input"
+                  style={{ flex: 2 }}
+                  placeholder="วางลิงก์ (URL / YouTube / GitHub / บทความ)…"
+                  value={url}
+                  onChange={(e) => setUrl(e.target.value)}
+                />
+                <input
+                  className="settings-input"
+                  style={{ flex: 1.3 }}
+                  placeholder="ชื่อเรื่อง (ไม่บังคับ — ดึงจากเว็บได้)…"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                />
+                <select
+                  className="settings-select"
+                  aria-label="เลือกโปรเจคปลายทาง"
+                  value={targetScope}
+                  onChange={(e) => setTargetScope(e.target.value)}
+                >
+                  <option value="general">ทั่วไป (General)</option>
+                  {projects
+                    .filter((p) => !p.hidden)
+                    .map((p) => (
+                      <option key={p.slug} value={`project:${p.slug}`}>
+                        {p.name}
+                      </option>
+                    ))}
+                </select>
+              </div>
+
+              {showClipBox && (
+                <textarea
+                  className="settings-input k-clip-textarea"
+                  rows={3}
+                  placeholder="แปะข้อความที่คัดลอกมาหรือโน้ตสั้น ๆ (Quick Clip)…"
+                  value={clipText}
+                  onChange={(e) => setClipText(e.target.value)}
+                />
+              )}
+
+              <div className="knowledge-reason-row">
+                <span className="muted" style={{ fontSize: 12.5 }}>เหตุผลที่เซฟ:</span>
+                {REASON_CHIPS.map((chip) => (
+                  <button
+                    key={chip}
+                    type="button"
+                    className={`knowledge-reason-chip ${reason === chip ? 'active' : ''}`}
+                    onClick={() => setReason(chip)}
+                  >
+                    {chip}
+                  </button>
                 ))}
-            </select>
-          </div>
 
-          {showClipBox && (
-            <textarea
-              className="settings-input k-clip-textarea"
-              rows={3}
-              placeholder="แปะข้อความที่คัดลอกมาหรือโน้ตสั้น ๆ (Quick Clip)…"
-              value={clipText}
-              onChange={(e) => setClipText(e.target.value)}
-            />
+                <div className="k-capture-extras">
+                  <label className="k-checkbox-label">
+                    <input
+                      type="checkbox"
+                      checked={fetchUrl}
+                      onChange={(e) => setFetchUrl(e.target.checked)}
+                    />
+                    ดึงเนื้อหาจากลิงก์
+                  </label>
+                  <label className="k-checkbox-label">
+                    <input
+                      type="checkbox"
+                      checked={autoSummarize}
+                      onChange={(e) => setAutoSummarize(e.target.checked)}
+                    />
+                    ย่อยด้วย AI ทันที
+                  </label>
+                </div>
+
+                <button type="submit" className="v5-btn primary" disabled={!canSubmit}>
+                  <Plus size={14} /> {capturing ? 'กำลังบันทึก…' : 'เก็บความรู้'}
+                </button>
+              </div>
+            </>
           )}
-
-          <div className="knowledge-reason-row">
-            <span className="muted" style={{ fontSize: 12.5 }}>เหตุผลที่เซฟ:</span>
-            {REASON_CHIPS.map((chip) => (
-              <button
-                key={chip}
-                type="button"
-                className={`knowledge-reason-chip ${reason === chip ? 'active' : ''}`}
-                onClick={() => setReason(chip)}
-              >
-                {chip}
-              </button>
-            ))}
-
-            <div className="k-capture-extras">
-              <label className="k-checkbox-label">
-                <input
-                  type="checkbox"
-                  checked={fetchUrl}
-                  onChange={(e) => setFetchUrl(e.target.checked)}
-                />
-                ดึงเนื้อหาจากลิงก์
-              </label>
-              <label className="k-checkbox-label">
-                <input
-                  type="checkbox"
-                  checked={autoSummarize}
-                  onChange={(e) => setAutoSummarize(e.target.checked)}
-                />
-                ย่อยด้วย AI ทันที
-              </label>
-            </div>
-
-            <button type="submit" className="v5-btn primary" disabled={!canSubmit}>
-              <Plus size={14} /> {capturing ? 'กำลังบันทึก…' : 'เก็บความรู้'}
-            </button>
-          </div>
         </form>
 
         {/* Filter & Search Bar */}

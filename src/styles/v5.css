@@ -958,9 +958,7 @@ body {
 }
 
 .knowledge-capture-card {
-  max-width: 960px;
   width: 100%;
-  margin: 0 auto;
   background: var(--surface);
   border: 1px solid var(--rule);
   border-radius: var(--r-xl);
@@ -969,6 +967,10 @@ body {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.knowledge-capture-card.is-collapsed {
+  padding: 12px 18px;
 }
 
 .insights-card {
