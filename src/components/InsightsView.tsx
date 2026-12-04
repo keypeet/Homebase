@@ -11,12 +11,17 @@ import {
   Video
 } from 'lucide-react';
 import {
+  apiGetInterestsTimeline,
+  apiGetLivingProfile,
   apiListKnowledge,
   apiListMeetings,
+  apiRefreshProfile,
   apiSmartSync,
   type BoardAttachment,
   type InsightsDoc,
+  type InterestsTimelineResponse,
   type KnowledgeItem,
+  type LivingProfileResponse,
   type MeetingRecord,
   type NoteMeta,
   type SmartSyncResult
@@ -65,7 +70,13 @@ export function InsightsView({
   const [insightsDoc, setInsightsDoc] = useState<InsightsDoc | null>(null);
   const [panelTab, setPanelTab] = useState<'all' | 'tasks' | 'unread'>('all');
   const [panelQuery, setPanelQuery] = useState('');
+  const [brainTab, setBrainTab] = useState<'timeline' | 'projects' | 'growth'>('timeline');
   const [timelineMode, setTimelineMode] = useState<'monthly' | 'yearly'>('monthly');
+  const [selectedYear, setSelectedYear] = useState<string>('');
+  const [timelineData, setTimelineData] = useState<InterestsTimelineResponse | null>(null);
+  const [livingProfile, setLivingProfile] = useState<LivingProfileResponse | null>(null);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [profileRefreshing, setProfileRefreshing] = useState(false);
 
   const scopeTitle = useMemo(() => {
     if (activeScope === 'all') return 'ภาพรวมทุกโปรเจค';
@@ -118,6 +129,52 @@ export function InsightsView({
       void runSync(false);
     }
   }, [autoSyncEnabled, loadRealData, runSync]);
+
+  const isOverview = activeScope === 'all' || activeScope === 'general';
+
+  const loadPersonalBrain = useCallback(async () => {
+    if (!isOverview) return;
+    setProfileLoading(true);
+    try {
+      const [tlRes, profRes] = await Promise.all([
+        apiGetInterestsTimeline(timelineMode, selectedYear || undefined),
+        apiGetLivingProfile()
+      ]);
+      setTimelineData(tlRes);
+      setLivingProfile(profRes);
+      if (tlRes.year && !selectedYear) {
+        setSelectedYear(tlRes.year);
+      }
+    } catch {
+      setTimelineData(null);
+      setLivingProfile(null);
+    } finally {
+      setProfileLoading(false);
+    }
+  }, [isOverview, selectedYear, timelineMode]);
+
+  useEffect(() => {
+    void loadPersonalBrain();
+  }, [loadPersonalBrain]);
+
+  const handleRefreshProfile = async () => {
+    setProfileRefreshing(true);
+    try {
+      const res = await apiRefreshProfile();
+      setLivingProfile(res.profile);
+      if (timelineMode === 'monthly') {
+        setTimelineData(res.timeline);
+      } else {
+        const tlRes = await apiGetInterestsTimeline('yearly', selectedYear || res.latestYear);
+        setTimelineData(tlRes);
+      }
+      onNotice('อัปเดตไทม์ไลน์ความสนใจและ Living Profile แล้ว');
+    } catch {
+      onNotice('ไม่สามารถอัปเดต Living Profile ได้');
+    } finally {
+      setProfileRefreshing(false);
+    }
+  };
 
   const openActionItems = useMemo(() => {
     const items: Array<{ id: string; text: string; sourceTitle: string; assignee?: string }> = [];
@@ -536,46 +593,264 @@ export function InsightsView({
           )}
         </section>
 
-        {/* 7. Interest Timeline (Monthly / Yearly) in Overview */}
-        {(activeScope === 'all' || activeScope === 'general') && (
-          <section className="insights-card">
+        {/* 7. Personal Brain: Interests Timeline (Monthly / Yearly) + Living Profile in Overview */}
+        {isOverview && (
+          <section className="insights-card" data-testid="personal-brain-card">
             <div className="sticky-board-header">
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <CalendarDays size={16} />
-                <h2 style={{ margin: 0, fontSize: 16 }}>ไทม์ไลน์ความสนใจและกิจกรรม</h2>
+                <h2 style={{ margin: 0, fontSize: 16 }}>สมองส่วนตัว & ไทม์ไลน์ความสนใจ</h2>
               </div>
-              <div className="v5-pill-switch">
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <div className="v5-pill-switch">
+                  <button
+                    type="button"
+                    className={brainTab === 'timeline' ? 'active' : ''}
+                    onClick={() => setBrainTab('timeline')}
+                  >
+                    ไทม์ไลน์ความสนใจ
+                  </button>
+                  <button
+                    type="button"
+                    className={brainTab === 'projects' ? 'active' : ''}
+                    onClick={() => setBrainTab('projects')}
+                  >
+                    ภาพรวมโปรเจค
+                  </button>
+                  <button
+                    type="button"
+                    className={brainTab === 'growth' ? 'active' : ''}
+                    onClick={() => setBrainTab('growth')}
+                  >
+                    การเรียนรู้และเติบโต
+                  </button>
+                </div>
                 <button
                   type="button"
-                  className={timelineMode === 'monthly' ? 'active' : ''}
-                  onClick={() => setTimelineMode('monthly')}
+                  className="v5-btn"
+                  disabled={profileRefreshing}
+                  onClick={() => void handleRefreshProfile()}
                 >
-                  รายเดือน
-                </button>
-                <button
-                  type="button"
-                  className={timelineMode === 'yearly' ? 'active' : ''}
-                  onClick={() => setTimelineMode('yearly')}
-                >
-                  รายปี
+                  {profileRefreshing ? (
+                    <Loader2 size={13} className="spin-icon" />
+                  ) : (
+                    <RefreshCw size={13} />
+                  )}
+                  รีเฟรชโปรไฟล์
                 </button>
               </div>
             </div>
 
-            {timelineBuckets.length === 0 ? (
-              <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-                ยังไม่มีกิจกรรมที่มีวันที่บันทึกไว้
-              </p>
-            ) : (
-              <div className="insights-timeline-list">
-                {timelineBuckets.map((b) => (
-                  <div key={b.label} className="insights-timeline-row">
-                    <span className="k-day-badge">{b.label}</span>
-                    <span>โน้ต {b.notes}</span>
-                    <span>ประชุม {b.meetings}</span>
-                    <span>ความรู้ {b.knowledge}</span>
+            {brainTab === 'timeline' && (
+              <>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    flexWrap: 'wrap',
+                    marginTop: 4
+                  }}
+                >
+                  <div className="v5-pill-switch">
+                    <button
+                      type="button"
+                      className={timelineMode === 'monthly' ? 'active' : ''}
+                      onClick={() => setTimelineMode('monthly')}
+                    >
+                      รายเดือน
+                    </button>
+                    <button
+                      type="button"
+                      className={timelineMode === 'yearly' ? 'active' : ''}
+                      onClick={() => setTimelineMode('yearly')}
+                    >
+                      รายปี
+                    </button>
                   </div>
-                ))}
+
+                  {timelineMode === 'yearly' && (timelineData?.availableYears?.length ?? 0) > 0 && (
+                    <select
+                      className="v5-select"
+                      aria-label="เลือกปี"
+                      value={selectedYear || timelineData?.year || ''}
+                      onChange={(e) => setSelectedYear(e.target.value)}
+                    >
+                      {timelineData?.availableYears.map((yr) => (
+                        <option key={yr} value={yr}>
+                          ปี {yr}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+
+                {profileLoading && !timelineData ? (
+                  <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+                    กำลังโหลดไทม์ไลน์ความสนใจ...
+                  </p>
+                ) : timelineMode === 'monthly' ? (
+                  timelineData?.months && timelineData.months.length > 0 ? (
+                    <div className="insights-timeline-list">
+                      {timelineData.months.map((m) => (
+                        <div key={m.period} className="insights-timeline-row insights-timeline-month-card">
+                          <div className="insights-timeline-month-head">
+                            <span className="k-day-badge">{m.period}</span>
+                            <span>โน้ต {m.counts.notes}</span>
+                            <span>ประชุม {m.counts.meetings}</span>
+                            <span>ความรู้ {m.counts.knowledge}</span>
+                            {m.counts.digests > 0 && <span>Digest {m.counts.digests}</span>}
+                          </div>
+                          {m.topics.length > 0 && (
+                            <div className="interest-topics-row">
+                              {m.topics.slice(0, 8).map((t) => (
+                                <span
+                                  key={`${m.period}-${t.topic}`}
+                                  className={`interest-topic-chip ${
+                                    t.kind === 'general_emerging' ? 'emerging' : 'project'
+                                  }`}
+                                  title={
+                                    t.kind === 'general_emerging'
+                                      ? 'ความสนใจทั่วไปที่กำลังก่อตัว'
+                                      : `โปรเจค: ${t.projects.join(', ') || 'หลายส่วน'}`
+                                  }
+                                >
+                                  {t.topic} · {t.count} (
+                                  {t.kind === 'general_emerging' ? 'ทั่วไป' : 'โปรเจค'})
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                          {m.emergingGeneral.length > 0 && (
+                            <div className="muted" style={{ fontSize: 12, width: '100%' }}>
+                              กำลังสนใจใน General:{' '}
+                              {m.emergingGeneral.map((e) => e.topic).join(', ')}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  ) : timelineBuckets.length === 0 ? (
+                    <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+                      ยังไม่มีกิจกรรมที่มีวันที่บันทึกไว้
+                    </p>
+                  ) : (
+                    <div className="insights-timeline-list">
+                      {timelineBuckets.map((b) => (
+                        <div key={b.label} className="insights-timeline-row">
+                          <span className="k-day-badge">{b.label}</span>
+                          <span>โน้ต {b.notes}</span>
+                          <span>ประชุม {b.meetings}</span>
+                          <span>ความรู้ {b.knowledge}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )
+                ) : timelineData?.yearly ? (
+                  <div className="yearly-timeline-wrap">
+                    <div className="muted" style={{ fontSize: 12.5 }}>
+                      รวมทั้งปี {timelineData.yearly.year}: โน้ต {timelineData.yearly.totals.notes} · ประชุม{' '}
+                      {timelineData.yearly.totals.meetings} · ความรู้{' '}
+                      {timelineData.yearly.totals.knowledge}
+                    </div>
+                    <div className="yearly-months-grid">
+                      {timelineData.yearly.months.map((cell) => {
+                        const monthShort = [
+                          'ม.ค.',
+                          'ก.พ.',
+                          'มี.ค.',
+                          'เม.ย.',
+                          'พ.ค.',
+                          'มิ.ย.',
+                          'ก.ค.',
+                          'ส.ค.',
+                          'ก.ย.',
+                          'ต.ค.',
+                          'พ.ย.',
+                          'ธ.ค.'
+                        ][Math.max(0, Math.min(11, Number(cell.month.slice(5, 7)) - 1))];
+                        const totalItems = cell.notes + cell.meetings + cell.knowledge;
+                        return (
+                          <div
+                            key={cell.month}
+                            className={`yearly-month-cell ${totalItems > 0 ? 'has-activity' : ''}`}
+                          >
+                            <div className="yearly-month-head">
+                              <strong>{monthShort}</strong>
+                              <span className="muted" style={{ fontSize: 11 }}>
+                                {totalItems}
+                              </span>
+                            </div>
+                            <div className="yearly-month-counts">
+                              <span>น {cell.notes}</span>
+                              <span>ป {cell.meetings}</span>
+                              <span>ร {cell.knowledge}</span>
+                            </div>
+                            {cell.topTopics.length > 0 && (
+                              <div className="yearly-month-topics">
+                                {cell.topTopics.slice(0, 2).join(', ')}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                    {timelineData.yearly.topTopics.length > 0 && (
+                      <div className="interest-topics-row">
+                        {timelineData.yearly.topTopics.slice(0, 12).map((t) => (
+                          <span
+                            key={`yr-${t.topic}`}
+                            className={`interest-topic-chip ${
+                              t.kind === 'general_emerging' ? 'emerging' : 'project'
+                            }`}
+                          >
+                            {t.topic} · {t.count} (
+                            {t.kind === 'general_emerging' ? 'ทั่วไป' : 'โปรเจค'})
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    {timelineData.yearly.emergingGeneral.length > 0 && (
+                      <div className="muted" style={{ fontSize: 12.5 }}>
+                        ความสนใจทั่วไปเด่นประจำปี:{' '}
+                        {timelineData.yearly.emergingGeneral
+                          .map((t) => `${t.topic} (${t.generalCount})`)
+                          .join(', ')}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+                    ยังไม่มีข้อมูลสรุปรายปี
+                  </p>
+                )}
+              </>
+            )}
+
+            {brainTab === 'projects' && (
+              <div className="profile-doc-wrap">
+                {livingProfile?.activeProjectsContext?.updatedAt && (
+                  <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>
+                    อัปเดตล่าสุด: {livingProfile.activeProjectsContext.updatedAt}
+                  </div>
+                )}
+                <pre className="profile-markdown-box">
+                  {livingProfile?.activeProjectsContext?.content || 'ยังไม่มีข้อมูลภาพรวมโปรเจค'}
+                </pre>
+              </div>
+            )}
+
+            {brainTab === 'growth' && (
+              <div className="profile-doc-wrap">
+                {livingProfile?.learningAndGrowth?.updatedAt && (
+                  <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>
+                    อัปเดตล่าสุด: {livingProfile.learningAndGrowth.updatedAt}
+                  </div>
+                )}
+                <pre className="profile-markdown-box">
+                  {livingProfile?.learningAndGrowth?.content || 'ยังไม่มีข้อมูลการเรียนรู้และเติบโต'}
+                </pre>
               </div>
             )}
           </section>

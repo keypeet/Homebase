@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import asr, backup, config, diarize, knowledge, ocr, summarize, voiceprint, wordseg
+from . import asr, backup, config, diarize, knowledge, ocr, profile, summarize, voiceprint, wordseg
 from .storage import WorkspaceStorage
 
 
@@ -228,6 +228,7 @@ def create_app(data_root: Path | None = None) -> FastAPI:
                 "meetings": "metadata_ready",
                 "knowledge": "ready",
                 "insights": "ready",
+                "profile": "ready",
             },
         }
 
@@ -1126,6 +1127,29 @@ def create_app(data_root: Path | None = None) -> FastAPI:
             return {"content": storage.inline_note_images(body.path, body.content)}
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/profile/interests")
+    def get_profile_interests(
+        mode: Literal["monthly", "yearly"] = Query("monthly"),
+        year: str | None = Query(None),
+    ) -> dict:
+        try:
+            return profile.get_interests_timeline(storage, mode=mode, year=year)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/profile")
+    def get_profile() -> dict:
+        return profile.get_living_profile(storage)
+
+    @app.post("/api/profile/refresh")
+    def refresh_profile() -> dict:
+        summary = profile.refresh_living_profile(storage)
+        return {
+            **summary,
+            "timeline": profile.get_interests_timeline(storage, mode="monthly"),
+            "profile": profile.get_living_profile(storage),
+        }
 
     # ---------- Search, Session & Legacy Import ----------
 

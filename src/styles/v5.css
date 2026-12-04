@@ -1233,6 +1233,111 @@ body {
   flex-wrap: wrap;
 }
 
+.insights-timeline-month-card {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.insights-timeline-month-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+
+.interest-topics-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.interest-topic-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  color: var(--ink-2);
+}
+
+.interest-topic-chip.emerging {
+  border-color: color-mix(in srgb, var(--accent, #579fdf) 38%, transparent);
+  background: color-mix(in srgb, #579fdf 12%, var(--surface));
+}
+
+.interest-topic-chip.project {
+  border-color: color-mix(in srgb, #50b87a 38%, transparent);
+  background: color-mix(in srgb, #50b87a 12%, var(--surface));
+}
+
+.yearly-timeline-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.yearly-months-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 8px;
+}
+
+.yearly-month-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: var(--r);
+  border: 1px solid var(--rule);
+  background: var(--surface-2);
+  opacity: 0.72;
+}
+
+.yearly-month-cell.has-activity {
+  opacity: 1;
+  background: var(--surface);
+}
+
+.yearly-month-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+}
+
+.yearly-month-counts {
+  display: flex;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.yearly-month-topics {
+  font-size: 11px;
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.profile-markdown-box {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: var(--r);
+  border: 1px solid var(--rule);
+  background: var(--surface-2);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
 /* ---------- Draggable Sticky Board ---------- */
 .sticky-board-header {
   display: flex;

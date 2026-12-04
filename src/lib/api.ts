@@ -988,3 +988,106 @@ export function apiGenerateKnowledgeDigest(
     jsonInit('POST', opts || {})
   );
 }
+
+// ---------- Personal Brain & Living Profile (Phase 4) ----------
+
+export interface InterestTopic {
+  topic: string;
+  count: number;
+  generalCount: number;
+  projectCount: number;
+  projects: string[];
+  kind: 'general_emerging' | 'project_active' | 'mixed';
+}
+
+export interface MonthlyInterestSnapshot {
+  period: string;
+  generatedAt: string;
+  counts: {
+    notes: number;
+    meetings: number;
+    knowledge: number;
+    digests: number;
+  };
+  generalVsProject: {
+    general: { notes: number; meetings: number; knowledge: number };
+    projects: Record<
+      string,
+      { name: string; notes: number; meetings: number; knowledge: number }
+    >;
+  };
+  topics: InterestTopic[];
+  emergingGeneral: InterestTopic[];
+}
+
+export interface YearlyInterestMonth {
+  month: string;
+  notes: number;
+  meetings: number;
+  knowledge: number;
+  digests: number;
+  topTopics: string[];
+}
+
+export interface YearlyInterestSnapshot {
+  year: string;
+  generatedAt: string;
+  months: YearlyInterestMonth[];
+  totals: {
+    notes: number;
+    meetings: number;
+    knowledge: number;
+    digests: number;
+  };
+  topTopics: InterestTopic[];
+  emergingGeneral: InterestTopic[];
+}
+
+export interface InterestsTimelineResponse {
+  mode: 'monthly' | 'yearly';
+  months?: MonthlyInterestSnapshot[];
+  year?: string;
+  availableYears: string[];
+  yearly?: YearlyInterestSnapshot | null;
+}
+
+export interface LivingProfileDoc {
+  content: string;
+  updatedAt: string;
+}
+
+export interface LivingProfileResponse {
+  profileDir: string;
+  activeProjectsContext: LivingProfileDoc;
+  learningAndGrowth: LivingProfileDoc;
+  availableMonths: string[];
+  availableYears: string[];
+}
+
+export interface RefreshProfileResponse {
+  refreshedAt: string;
+  monthsWritten: number;
+  yearsWritten: number;
+  profileDir: string;
+  latestMonth: string;
+  latestYear: string;
+  timeline: InterestsTimelineResponse;
+  profile: LivingProfileResponse;
+}
+
+export function apiGetInterestsTimeline(
+  mode: 'monthly' | 'yearly',
+  year?: string
+): Promise<InterestsTimelineResponse> {
+  const params = new URLSearchParams({ mode });
+  if (year) params.set('year', year);
+  return requestJson(`/api/profile/interests?${params.toString()}`);
+}
+
+export function apiGetLivingProfile(): Promise<LivingProfileResponse> {
+  return requestJson('/api/profile');
+}
+
+export function apiRefreshProfile(): Promise<RefreshProfileResponse> {
+  return requestJson('/api/profile/refresh', { method: 'POST' });
+}
