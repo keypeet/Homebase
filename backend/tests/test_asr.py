@@ -185,3 +185,25 @@ def test_a_run_cut_off_by_a_restart_shows_as_failed(tmp_path: Path) -> None:
     (mdir / "asr.json").write_text(json.dumps({"status": "running"}), encoding="utf-8")
     state = client.get(f"/api/meetings/{mid}/asr").json()
     assert state["status"] == "failed" and "Interrupted" in state["error"]
+
+
+def test_visai_token_filtering_ctc_collapse_and_model_ready(tmp_path: Path) -> None:
+    assert asr._ctc_collapse([0, 0, 900, 900, 0, 901, 901, 900, 0], blank=0) == [900, 901, 900]
+    assert asr._filter_token_ids([1, 2, 18, 256, 511, 512, 887, 888, 1200, 3], text0=888) == [
+        256,
+        511,
+        888,
+        1200,
+    ]
+
+    assert not asr.model_ready(tmp_path)
+    for name in asr.MODEL_FILES:
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"ok")
+    assert not asr.model_ready(tmp_path)  # Silero VAD still missing
+    for name in asr.VAD_FILES:
+        path = tmp_path / asr.VAD_SUBDIR / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"ok")
+    assert asr.model_ready(tmp_path)

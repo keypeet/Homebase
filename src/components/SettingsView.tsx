@@ -464,7 +464,7 @@ export function SettingsView({ onNotice }: SettingsViewProps) {
             <div className="settings-card">
               <h2>ประชุมและเสียง (Local-First &amp; PDPA)</h2>
               <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-                สแตกออฟไลน์ในเครื่อง: <code>OpenVINO Whisper</code> +{' '}
+                สแตกออฟไลน์ในเครื่อง: <code>VISAI OpenSpeech</code> +{' '}
                 <code>OpenThai 2.0 ASR ONNX FP32</code> + <code>OpenThai 2.1 OCR-Text</code>
               </p>
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5 }}>

@@ -1,22 +1,21 @@
-"""Speech to text for meeting recordings with Whisper large-v3-turbo (OpenVINO GenAI, Arc GPU).
+"""Speech to text for meeting recordings with VISAI OpenSpeech Normal (ONNX Runtime CPU).
 
 Silero VAD cuts the audio at pauses into pieces of at most 28 s and each piece is transcribed
-on its own: fed whole, Whisper invents repeated words over long silences (spike 2026-11-24,
-RTF 0.071 on the GPU). No initial prompt or hotwords: with this model they make it translate
-whole Thai lines into English. A piece still caught in a loop ("การการการ…", 5 of 312 pieces
-on a 52 min meeting) is decoded again with a repetition penalty, which recovered all five.
+with FastConformer + greedy attention decoder (Thai prompt, itn/pnc off). A piece caught in a
+decoder loop falls back to the encoder's CTC head, which never loops.
 
 Both models live outside the repo, in config.asr_model_dir(). Install them with:
 
     uv run --directory backend python -m app.asr install            # download from Hugging Face
-    uv run --directory backend python -m app.asr install --from DIR # copy a Whisper folder
+    uv run --directory backend python -m app.asr install --from DIR # copy a downloaded folder
 
-Silero VAD (2 MB) is always downloaded.
+Silero VAD (2 MB) is copied from DIR/silero-vad if present, otherwise downloaded from Hugging Face.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import threading
 import time
@@ -26,37 +25,21 @@ from typing import Any
 
 from . import config, diarize, ocr
 
-MODEL_REPO = "OpenVINO/whisper-large-v3-turbo-fp16-ov"
-MODEL_REVISION = "0250c28d68c7c10d6b5cb39707e876c0c66ab6f8"
+MODEL_REPO = "VISAI-AI/visai-openspeech-offline-flash-preview"
+MODEL_REVISION = "4c049bb13b5a85accd25cfb3bef8c29aa7a926a8"
 MODEL_FILES = {
-    "added_tokens.json": "3c51f66c4c21f9e126970078f11ae77a78c74aee8df606ee9daba86e467108e0",
-    "config.json": "bfd92c097547ab12cb42abae8008be5a59a91fdc5ab39acce24489eb8a3e8a86",
-    "generation_config.json": "4617fcca458af3b91a103143aaac919c1ab6680b552d7abd10811b7248bd77b4",
-    "merges.txt": "2df2990a395e35e8dfbc7511e08c12d56018d8d04691e0133e5d63b21e154dc6",
-    "normalizer.json": "bf1c507dc8724ca9cf9903640dacfb69dae2f00edee4f21ceba106a7392f26dd",
-    "openvino_decoder_model.bin": (
-        "58fbe879d2e028fc7792036ba660fde0e6c8dd85b71d596cd1a144672a807b73"
+    "spec.json": "dbffe1b3eb828259fae4aa581bc51bb5b897a01f63eadbfc13a003c4f6c802f2",
+    "tokenizer.model": "09932f3fff6cd869cc91de5bfb4f76599bff373e22bc1d26fe334a21dba3775f",
+    "encoder5.fp32.onnx": "1968147fc2b1bb89e7d4e1cb6fed236a36dcccde36814104a5ec8277911fd514",
+    "cross_kv3.fp32.onnx": "2be9d200a3e34daefee02a29148dabb9ea10e6fd6745de46437e091c75b5492d",
+    "dec_prefill_argmax.fp32.onnx": (
+        "0420efd089d82154f7ee304c006d199d310b9d1dd3225d09f13ada5cf3d6773f"
     ),
-    "openvino_decoder_model.xml": (
-        "926f88e8439e6850264ff14cb57f2737a0d87a8c5b7211870f985a78c69d68f4"
+    "dec_lean_argmax.fp32.onnx": (
+        "542b4344a4188ccee95c28aeefd9d387295eeede4bcad4382eb52173664b1df3"
     ),
-    "openvino_detokenizer.bin": "f2b3c47825a1089525ff65c0c8e49271e1dee69a401a04fc827ac2de5b7766e4",
-    "openvino_detokenizer.xml": "cd4c080beed5a2db5b96aa7a50cf98b9e13695f99ffabeb57962893d9459fcc4",
-    "openvino_encoder_model.bin": (
-        "d36aff56fa2215fd93ffe4e4eb17be8a97fbad16f97f6c96126d79161b5e9b83"
-    ),
-    "openvino_encoder_model.xml": (
-        "7bd76d5bd60795243ef4aa06b111ea58936d2df59885022b72415d6038d36e28"
-    ),
-    "openvino_tokenizer.bin": "adfa3d9a2920d0f314121270a960ab331ec0f05838544bb8ecaaa422282a6fd4",
-    "openvino_tokenizer.xml": "79b781222585b8e45dc88791204c9b4bef84cfbce71c96ad505fc3870bd148b7",
-    "preprocessor_config.json": "654cf18d3e163b948ceaf9766da56ce0b52de265d58673cf61c9376f126bd499",
-    "special_tokens_map.json": "baea4ea09372eb4fca86b4e4346139fd73cb807d5087e9de0948e971739c3e74",
-    "tokenizer.json": "5c1bf30c9e716e1477bedef846b01be0013daecb89e9e3ef7ab89b23c178df1b",
-    "tokenizer_config.json": "3c75940dfce3a294fca7041a5faff011677f1b68fa85e47511bb8cf6dccaded6",
-    "vocab.json": "6788c80b082e9b0d1393147d3a3e62ba19285ac0c82ace8e5ef00f37ead58971",
 }
-MODEL_NAME = "whisper-large-v3-turbo-fp16-ov"
+MODEL_NAME = "visai-openspeech-offline-normal"
 VAD_REPO = "onnx-community/silero-vad"
 VAD_REVISION = "e71cae966052b992a7eca6b17738916ce0eca4ec"
 VAD_FILES = {"onnx/model.onnx": "a4a068cd6cf1ea8355b84327595838ca748ec29a25bc91fc82e6c299ccdc5808"}
@@ -66,34 +49,40 @@ SR = diarize.SR
 VAD_WIN, VAD_CTX = 512, 64  # 32 ms frames at 16 kHz, with 64 samples of left context
 VAD_THRESHOLD = 0.5
 MIN_SILENCE_SEC = 0.7
-MAX_PIECE_SEC = 28.0  # under Whisper's 30 s window
+MAX_PIECE_SEC = 28.0
 MIN_SPEECH_SEC = 0.3
 PAD_SEC = 0.2
-MAX_NEW_TOKENS = 440
-RETRY_REPETITION_PENALTY = 1.1  # only for looped pieces: on normal ones it rewrites 16 of 25
+MAX_NEW_TOKENS = 448
 LOOP_RE = re.compile(r"(.{1,8}?)\1{4,}")  # a 1-8 character unit repeated 5+ times
 
 
 class AsrUnavailable(RuntimeError):
-    """The model files or openvino-genai are not installed."""
+    """The model files, onnxruntime, or sentencepiece are not installed."""
 
 
-_pipe_lock = threading.Lock()
-_pipe: Any = None
-_device = ""
+_engine_lock = threading.Lock()
+_engine: _VisaiEngine | None = None
 _run_lock = threading.Lock()
 _running: dict[str, tuple[int, int]] = {}  # meeting id -> (pieces done, pieces total)
 
 
 def model_ready(model_dir: Path | None = None) -> bool:
     root = model_dir or config.asr_model_dir()
-    whisper = all((root / name).is_file() for name in MODEL_FILES)
-    return whisper and all((root / VAD_SUBDIR / name).is_file() for name in VAD_FILES)
+    visai = all((root / name).is_file() for name in MODEL_FILES)
+    return visai and all((root / VAD_SUBDIR / name).is_file() for name in VAD_FILES)
 
 
 def install(target: Path, source: Path | None = None) -> list[str]:
     files = ocr.install(target, source, files=MODEL_FILES, repo=MODEL_REPO, revision=MODEL_REVISION)
-    files += ocr.install(target / VAD_SUBDIR, files=VAD_FILES, repo=VAD_REPO, revision=VAD_REVISION)
+    vad_source = (
+        source / VAD_SUBDIR
+        if source is not None
+        and all((source / VAD_SUBDIR / name).is_file() for name in VAD_FILES)
+        else None
+    )
+    files += ocr.install(
+        target / VAD_SUBDIR, vad_source, files=VAD_FILES, repo=VAD_REPO, revision=VAD_REVISION
+    )
     return files
 
 
@@ -157,26 +146,141 @@ def speech_pieces(probs: Any, n_samples: int) -> list[tuple[int, int]]:
     return pieces
 
 
-# ---------- Whisper ----------
+# ---------- VISAI OpenSpeech ----------
 
 
-def _load_pipe() -> tuple[Any, str]:
-    """WhisperPipeline on the Arc GPU, or on the CPU when the GPU cannot compile it."""
-    global _pipe, _device
-    with _pipe_lock:
-        if _pipe is None:
+def _filter_token_ids(ids: Any, text0: int) -> list[int]:
+    """Keep byte-fallback (256..511) and text pieces (>= text0), dropping specials/timestamps."""
+    return [int(i) for i in ids if int(i) >= 256 and not (512 <= int(i) < text0)]
+
+
+def _ctc_collapse(ids: Any, blank: int = 0) -> list[int]:
+    """Collapse consecutive duplicate CTC ids and remove blanks."""
+    out: list[int] = []
+    prev = blank
+    for raw in ids:
+        idx = int(raw)
+        if idx != blank and idx != prev:
+            out.append(idx)
+        prev = idx
+    return out
+
+
+def _ort_session(ort: Any, path: Path) -> Any:
+    so = ort.SessionOptions()
+    so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+    so.inter_op_num_threads = 1
+    so.add_session_config_entry("session.intra_op.allow_spinning", "0")
+    so.add_session_config_entry("session.set_denormal_as_zero", "1")
+    so.log_severity_level = 3
+    return ort.InferenceSession(str(path), sess_options=so, providers=["CPUExecutionProvider"])
+
+
+class _VisaiEngine:
+    """Self-contained ONNX Runtime CPU runner for VISAI OpenSpeech Normal."""
+
+    def __init__(self, root: Path, ort: Any, spm: Any) -> None:
+        spec = json.loads((root / "spec.json").read_text(encoding="utf-8"))
+        dec = spec["decoder"]
+        vocab = spec["vocab"]
+        ids = vocab["ids"]
+
+        self.n_layers = int(dec["n_layers"])
+        self.max_prompt_pos = int(dec["max_prompt_pos"])
+        self.max_text_pos = int(dec["max_text_pos"])
+        self.max_new = min(MAX_NEW_TOKENS, self.max_text_pos)
+        self.text0 = int(vocab["text0"])
+        self.blank = int(vocab["blank"])
+        self.eot = int(vocab["eot"])
+        self.prompt = [
+            int(ids[tok])
+            for tok in (
+                "<|sot|>",
+                "<|th|>",
+                "<|transcribe|>",
+                "<|noitn|>",
+                "<|nopnc|>",
+                "<|notimestamps|>",
+                "<|nospeakerchange|>",
+            )
+        ]
+
+        self.sp = spm.SentencePieceProcessor(model_file=str(root / vocab["tokenizer"]))
+        self.enc = _ort_session(ort, root / "encoder5.fp32.onnx")
+        self.cross = _ort_session(ort, root / "cross_kv3.fp32.onnx")
+        self.prefill = _ort_session(ort, root / "dec_prefill_argmax.fp32.onnx")
+        self.step = _ort_session(ort, root / "dec_lean_argmax.fp32.onnx")
+
+        self._cross_names = [o.name for o in self.cross.get_outputs()]
+        self._prefill_names = [o.name for o in self.prefill.get_outputs()]
+        self._step_names = [o.name for o in self.step.get_outputs()]
+
+    def _decode(self, ids: Any) -> str:
+        return str(self.sp.decode(_filter_token_ids(ids, self.text0)))
+
+    def generate(self, piece: Any, ctc_fallback: bool = False) -> str:
+        import numpy as np
+
+        audio = np.asarray(piece, np.float32)[None, :]
+        audio_lens = np.array([audio.shape[1]], np.int64)
+        enc, enc_lens, ctc = self.enc.run(None, {"audio": audio, "audio_lens": audio_lens})
+        if ctc_fallback:
+            return self._decode(_ctc_collapse(ctc[0, : int(enc_lens[0])], self.blank))
+
+        cross_outs = self.cross.run(None, {"enc": enc, "enc_lens": enc_lens})
+        cross_map = dict(zip(self._cross_names, cross_outs, strict=True))
+
+        prompt_arr = np.array([self.prompt], np.int64)
+        prefill_outs = self.prefill.run(None, {"tokens": prompt_arr, **cross_map})
+        prefill_map = dict(zip(self._prefill_names, prefill_outs, strict=True))
+
+        next_id = int(prefill_map["next_ids"][0])
+        past = {
+            f"past_{kv}{layer}": prefill_map[f"present_{kv}{layer}"]
+            for kv in ("k", "v")
+            for layer in range(self.n_layers)
+        }
+
+        tokens: list[int] = []
+        for step_idx in range(self.max_new):
+            tokens.append(next_id)
+            if next_id == self.eot or len(tokens) >= self.max_new:
+                break
+            pos = min(
+                self.max_prompt_pos + step_idx,
+                self.max_prompt_pos + self.max_text_pos - 1,
+            )
+            feed = {
+                "tokens": np.array([[next_id]], np.int64),
+                "pos": np.array([pos], np.int64),
+                **cross_map,
+                **past,
+            }
+            outs = self.step.run(None, feed)
+            out_map = dict(zip(self._step_names, outs, strict=True))
+            next_id = int(out_map["next_ids"][0])
+            past = {
+                f"past_{kv}{layer}": out_map[f"present_{kv}{layer}"]
+                for kv in ("k", "v")
+                for layer in range(self.n_layers)
+            }
+        return self._decode(tokens)
+
+
+def _load_engine() -> _VisaiEngine:
+    global _engine
+    with _engine_lock:
+        if _engine is None:
             root = config.asr_model_dir()
             if not model_ready(root):
                 raise AsrUnavailable(f"ASR model not installed in {root}")
             try:
-                import openvino_genai as ov_genai
+                import onnxruntime as ort
+                import sentencepiece as spm
             except ImportError as exc:
-                raise AsrUnavailable("openvino-genai is not installed") from exc
-            try:
-                _pipe, _device = ov_genai.WhisperPipeline(str(root), "GPU"), "GPU"
-            except RuntimeError:
-                _pipe, _device = ov_genai.WhisperPipeline(str(root), "CPU"), "CPU"
-        return _pipe, _device
+                raise AsrUnavailable("onnxruntime or sentencepiece is not installed") from exc
+            _engine = _VisaiEngine(root, ort, spm)
+        return _engine
 
 
 def _stamp(sec: float) -> str:
@@ -193,7 +297,7 @@ def transcribe(
 ) -> list[dict]:
     """One transcript segment per speech piece that produced text.
 
-    `generate(piece, retry)` decodes a piece; retry=True asks for the anti-loop settings.
+    `generate(piece, retry)` decodes a piece; retry=True falls back to CTC when a loop is detected.
     """
     segments: list[dict] = []
     for i, (s, e) in enumerate(pieces):
@@ -224,31 +328,16 @@ def transcribe_video(
     tracks = diarize.count_audio_tracks(video)
     if audio_track >= tracks:
         raise ValueError(f"Audio track {audio_track + 1} not found ({tracks} tracks)")
-    pipe, device = _load_pipe()
+    engine = _load_engine()
     audio = diarize.load_audio(video, audio_track)
     pieces = speech_pieces(speech_probs(audio), len(audio))
-
-    def config(repetition_penalty: float = 1.0) -> Any:
-        cfg = pipe.get_generation_config()
-        cfg.language = "<|th|>"
-        cfg.task = "transcribe"
-        cfg.return_timestamps = False
-        cfg.max_new_tokens = MAX_NEW_TOKENS
-        cfg.repetition_penalty = repetition_penalty
-        return cfg
-
-    first, retry = config(), config(RETRY_REPETITION_PENALTY)
-
-    def generate(piece: Any, again: bool) -> str:
-        return str(pipe.generate(piece.tolist(), retry if again else first).texts[0])
-
-    segments = transcribe(audio, pieces, generate, progress)
+    segments = transcribe(audio, pieces, engine.generate, progress)
     duration = len(audio) / SR
     elapsed = time.perf_counter() - started
     return {
         "status": "done",
         "model": f"{MODEL_NAME}@{MODEL_REVISION[:8]}",
-        "device": device,
+        "device": "CPU",
         "audioTrack": audio_track + 1,
         "durationSec": round(duration, 1),
         "elapsedSec": round(elapsed, 1),
@@ -258,7 +347,7 @@ def transcribe_video(
     }
 
 
-# ---------- one run at a time (it fills the GPU) ----------
+# ---------- one run at a time ----------
 
 
 def try_start(meeting_id: str) -> bool:
@@ -288,7 +377,9 @@ def finish(meeting_id: str) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(prog="python -m app.asr")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    inst = sub.add_parser("install", help="install the pinned Whisper turbo and Silero VAD models")
+    inst = sub.add_parser(
+        "install", help="install the pinned VISAI OpenSpeech and Silero VAD models"
+    )
     inst.add_argument("--from", dest="source", type=Path, default=None)
     sub.add_parser("status", help="show where the models are and whether they are ready")
     args = ap.parse_args()

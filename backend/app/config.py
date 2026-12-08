@@ -41,8 +41,8 @@ def voiceprint_model_dir() -> Path:
 
 
 def asr_model_dir() -> Path:
-    """Whisper turbo OpenVINO IR + Silero VAD, kept outside the repo (`python -m app.asr`)."""
-    return _model_dir("PLAINMARK_ASR_MODEL_DIR", "whisper-large-v3-turbo")
+    """VISAI OpenSpeech ONNX + Silero VAD, kept outside the repo (`python -m app.asr`)."""
+    return _model_dir("PLAINMARK_ASR_MODEL_DIR", "visai-openspeech-offline")
 
 
 def repo_root() -> Path:

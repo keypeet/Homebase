@@ -1637,7 +1637,7 @@ class WorkspaceStorage:
             job()
         return self.get_meeting_diarization(meeting_id)
 
-    # ---------- Speech to text (Whisper turbo on the GPU, one background run at a time) ----------
+    # ---------- Speech to text (VISAI OpenSpeech on CPU, one run at a time) ----------
 
     def get_meeting_asr(self, meeting_id: str) -> dict:
         _, mdir = self._find_meeting_dir(meeting_id)
