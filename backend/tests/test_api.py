@@ -6,6 +6,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from app import config
 from app.main import create_app
 
 
@@ -148,3 +149,31 @@ def test_history_and_session_and_path_traversal(tmp_path: Path) -> None:
     # Path traversal blocked
     bad = client.get("/api/notes/read", params={"path": "../../Windows/win.ini"})
     assert bad.status_code == 400
+
+
+def test_default_data_root_fallback_and_env_precedence(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(config.Path, "home", classmethod(lambda cls: tmp_path))
+    monkeypatch.delenv("HOMEBASE_DATA_DIR", raising=False)
+    monkeypatch.delenv("PLAINMARK_DATA_DIR", raising=False)
+
+    # Fresh install -> HomebaseData
+    assert config.default_data_root() == (tmp_path / "HomebaseData").resolve()
+
+    # Existing v2 PlainMarkData without HomebaseData -> safe fallback
+    legacy_dir = tmp_path / "PlainMarkData"
+    legacy_dir.mkdir()
+    assert config.default_data_root() == legacy_dir.resolve()
+
+    # Once HomebaseData exists, HomebaseData wins
+    homebase_dir = tmp_path / "HomebaseData"
+    homebase_dir.mkdir()
+    assert config.default_data_root() == homebase_dir.resolve()
+
+    # Env vars: PLAINMARK_DATA_DIR fallback and HOMEBASE_DATA_DIR precedence
+    env_legacy = tmp_path / "EnvPlainMark"
+    env_homebase = tmp_path / "EnvHomebase"
+    monkeypatch.setenv("PLAINMARK_DATA_DIR", str(env_legacy))
+    assert config.default_data_root() == env_legacy.resolve()
+
+    monkeypatch.setenv("HOMEBASE_DATA_DIR", str(env_homebase))
+    assert config.default_data_root() == env_homebase.resolve()

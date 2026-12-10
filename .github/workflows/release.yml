@@ -3,24 +3,14 @@ name: Release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
   release:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: windows-latest
-            args: ''
-          # เปิดใช้เมื่อพร้อม build ข้ามแพลตฟอร์ม:
-          # - platform: macos-latest
-          #   args: '--target universal-apple-darwin'
-          # - platform: ubuntu-22.04  # ต้องติดตั้ง libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf ก่อน
-          #   args: ''
-    runs-on: ${{ matrix.platform }}
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -29,23 +19,56 @@ jobs:
           node-version: 20
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-
       - run: npm ci
-
       - run: npm test
+      - run: npm run build
 
-      - uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - uses: astral-sh/setup-uv@v4
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: 'Homebase ${{ github.ref_name }}'
-          releaseBody: 'ดาวน์โหลดตัวติดตั้ง Windows ได้จากไฟล์ด้านล่าง: `-setup.exe` (แนะนำ) หรือ `.msi`'
-          releaseDraft: true
-          prerelease: false
-          args: ${{ matrix.args }}
+          python-version: '3.13'
+
+      - run: uv sync --directory backend --frozen
+      - run: uv run --directory backend python -m pytest -v
+      - run: uv run --directory backend ruff check app tests
+
+      - name: Package Windows Local App zip
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $zipName = "Homebase-$tag-windows-local.zip"
+          $stage = Join-Path $env:RUNNER_TEMP "homebase-stage"
+          if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+          New-Item -ItemType Directory -Path $stage | Out-Null
+
+          Copy-Item "dist" (Join-Path $stage "dist") -Recurse
+          Copy-Item "scripts" (Join-Path $stage "scripts") -Recurse
+          Copy-Item "Homebase.cmd" $stage
+          Copy-Item "start-homebase.ps1" $stage
+          Copy-Item "README.md" $stage
+
+          $backendStage = Join-Path $stage "backend"
+          New-Item -ItemType Directory -Path $backendStage | Out-Null
+          $excludeDirs = @('.venv', '__pycache__', '.pytest_cache', '.ruff_cache')
+          Get-ChildItem "backend" -Force | Where-Object { $excludeDirs -notcontains $_.Name } | ForEach-Object {
+            Copy-Item $_.FullName (Join-Path $backendStage $_.Name) -Recurse
+          }
+          Get-ChildItem $backendStage -Recurse -Directory -Force | Where-Object {
+            $excludeDirs -contains $_.Name
+          } | Remove-Item -Recurse -Force
+          Get-ChildItem $backendStage -Recurse -File -Include '*.pyc' | Remove-Item -Force
+
+          if (Test-Path $zipName) { Remove-Item $zipName -Force }
+          Compress-Archive -Path "$stage\*" -DestinationPath $zipName -CompressionLevel Optimal
+
+      - name: Create Draft GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $zipName = "Homebase-$tag-windows-local.zip"
+          gh release create $tag $zipName `
+            --draft `
+            --title "Homebase $tag" `
+            --notes "Homebase Windows Local App (FastAPI + Edge App Mode) — แตกไฟล์ zip แล้วเปิดผ่าน Homebase.cmd (ดูวิธีติดตั้ง shortcut ใน README.md)"

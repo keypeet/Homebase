@@ -62,6 +62,16 @@ export function flushSession(): Promise<void> {
   return writeChain;
 }
 
+function parseSession(raw: string | null): SessionState | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as SessionState;
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function loadSession(): Promise<SessionState | null> {
   if (canUseBackend()) {
     try {
@@ -71,24 +81,19 @@ export async function loadSession(): Promise<SessionState | null> {
       // backend unreachable during tests or startup fallback
     }
   }
-  let raw = localStorage.getItem(browserKey);
-  if (!raw) {
-    raw = localStorage.getItem(legacyBrowserKey);
-    if (raw) {
-      try {
-        localStorage.setItem(browserKey, raw);
-      } catch {
-        // ignore quota errors during migration
-      }
-    }
-  }
-  if (!raw) return null;
+  const current = parseSession(localStorage.getItem(browserKey));
+  if (current) return current;
+
+  const legacyRaw = localStorage.getItem(legacyBrowserKey);
+  const legacy = parseSession(legacyRaw);
+  if (!legacy || !legacyRaw) return null;
+
   try {
-    const parsed = JSON.parse(raw) as SessionState;
-    return parsed && typeof parsed === 'object' ? parsed : null;
+    localStorage.setItem(browserKey, legacyRaw);
   } catch {
-    return null;
+    // ignore quota errors during migration
   }
+  return legacy;
 }
 
 export async function clearSession(): Promise<void> {

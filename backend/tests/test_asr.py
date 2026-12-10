@@ -221,6 +221,10 @@ def test_model_dir_uses_local_ai_models_and_allows_per_model_override(
     monkeypatch.setenv("HOMEBASE_ASR_MODEL_DIR", str(override))
     assert config.asr_model_dir() == override.resolve()
 
+    both_legacy = tmp_path / "legacy_asr"
+    monkeypatch.setenv("PLAINMARK_ASR_MODEL_DIR", str(both_legacy))
+    assert config.asr_model_dir() == override.resolve()
+
     monkeypatch.delenv("HOMEBASE_ASR_MODEL_DIR", raising=False)
     monkeypatch.setenv("PLAINMARK_ASR_MODEL_DIR", str(override))
     assert config.asr_model_dir() == override.resolve()

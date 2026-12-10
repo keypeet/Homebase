@@ -8,11 +8,16 @@ Simple Markdown Note Editor: พิมพ์ง่ายเหมือน Notep
 
 ## ดาวน์โหลดและติดตั้ง (Windows)
 
-**ดาวน์โหลดตรงจาก repo:** [Homebase-Setup.exe](Homebase-Setup.exe) (อยู่ที่ root ของ repo — กด Download / Raw ได้เลย)
+Homebase v2 ทำงานผ่าน Local FastAPI + หน้าต่าง Microsoft Edge App Mode (`--app=http://127.0.0.1:4985`) เพื่อหลีกเลี่ยงปัญหา Windows Smart App Control บล็อกไฟล์ `.exe` ที่ไม่มีลายเซ็น
 
-ดับเบิลคลิกติดตั้ง — ไม่ต้องใช้สิทธิ์ผู้ดูแลระบบ (ติดตั้งเฉพาะผู้ใช้ปัจจุบัน)
-
-หรือไปที่หน้า [Releases](../../releases) เพื่อดาวน์โหลดแบบระบุเวอร์ชัน (`Homebase_x.x.x_x64-setup.exe` หรือ `.msi`)
+- **ดาวน์โหลดจากหน้า [Releases](../../releases):** แตกไฟล์ `Homebase-<version>-windows-local.zip` (หรือ clone repo แล้ว build `dist/` ตามหัวข้อด้านล่าง)
+- **เตรียมสภาพแวดล้อม Backend ครั้งแรก:** รัน `uv sync --directory backend`
+- **เปิดแอป:** ดับเบิลคลิก `Homebase.cmd` (หรือรัน `powershell -ExecutionPolicy Bypass -File .\start-homebase.ps1`)
+- **ติดตั้ง Shortcut บน Desktop และ Start Menu (แนะนำ):**
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File .\scripts\install-desktop-app.ps1
+  ```
+  (สคริปต์จะลบ `PlainMark.lnk` เดิมออกและสร้าง `Homebase.lnk` ให้อัตโนมัติ)
 
 ## ฟีเจอร์
 
@@ -68,33 +73,33 @@ Simple Markdown Note Editor: พิมพ์ง่ายเหมือน Notep
 ต้องมี:
 
 - Node.js 20+
-- Rust stable (ผ่าน [rustup](https://rustup.rs))
-- [Tauri OS prerequisites](https://v2.tauri.app/start/prerequisites/)
+- Python 3.13 + [`uv`](https://docs.astral.sh/uv/)
+- Microsoft Edge (หรือ Google Chrome) สำหรับหน้าต่าง `--app`
 
-```bash
+```powershell
 git clone <URL ของ repo นี้>
 cd Homebase
-npm ci
-npm run tauri:build
+npm.cmd ci
+npm.cmd run build
+uv sync --directory backend
 ```
 
-ไฟล์ติดตั้งจะอยู่ที่:
+เมื่อ build เสร็จจะได้ไฟล์หน้าเว็บที่ `dist/` ซึ่ง FastAPI backend (`127.0.0.1:4985`) จะเสิร์ฟให้โดยอัตโนมัติเมื่อเปิดผ่าน `Homebase.cmd` หรือ `Homebase.lnk`
 
-- `src-tauri/target/release/bundle/nsis/Homebase_x.x.x_x64-setup.exe`
-- `src-tauri/target/release/bundle/msi/Homebase_x.x.x_x64_en-US.msi`
-
-> **หมายเหตุถ้าโปรเจกต์อยู่ใน OneDrive:** OneDrive อาจ lock ไฟล์ระหว่าง cargo build ทำให้ build ล้มเหลว
-> แก้โดยตั้ง `CARGO_TARGET_DIR` ชี้ออกนอก OneDrive เช่น
-> `setx CARGO_TARGET_DIR "%LOCALAPPDATA%\homebase-cargo-target"`
-> (ไฟล์ bundle จะไปอยู่ใต้โฟลเดอร์นั้นแทน `src-tauri/target`)
+> **หมายเหตุ:** โฟลเดอร์ `src-tauri/` เป็น shell รุ่น v1 เดิมบน `main` ที่เก็บไว้เป็นอ้างอิงเท่านั้น
 
 ## Development
 
-```bash
-npm install
-npm run tauri:dev   # เปิดแอป desktop โหมดพัฒนา
-npm run dev         # เฉพาะ frontend ที่ http://127.0.0.1:1420
-npm test            # รัน vitest
+```powershell
+# รัน backend + frontend แยกเทอร์มินัลระหว่างพัฒนา
+uv run --directory backend python -m uvicorn app.main:app --host 127.0.0.1 --port 4985 --reload
+npm.cmd run dev                                 # frontend dev server ที่ http://127.0.0.1:1420
+
+# ชุดทดสอบและตรวจโค้ด
+npm.cmd test                                    # frontend unit tests (vitest)
+npm.cmd run build                               # TypeScript check + Vite bundle
+uv run --directory backend python -m pytest -v  # backend API & storage tests
+uv run --directory backend ruff check app tests # backend Python lint
 ```
 
 ## โครงสร้างโค้ด (สำหรับพัฒนาต่อ)
@@ -121,7 +126,7 @@ src/
 
 ## Release ผ่าน GitHub Actions
 
-push tag รูปแบบ `v*` (เช่น `v0.1.0`) → workflow `Release` จะ build ตัวติดตั้ง Windows และสร้าง draft release พร้อมไฟล์แนบให้อัตโนมัติ ตรวจแล้วกด Publish ได้เลย
+push tag รูปแบบ `v*` (เช่น `v0.9.98`) → workflow `Release` จะรัน test ทั้ง frontend/backend, build `dist/`, แพ็กไฟล์ `Homebase-<tag>-windows-local.zip` และสร้าง draft release พร้อมไฟล์แนบให้อัตโนมัติ ตรวจแล้วกด Publish ได้เลย
 
 ## ที่เก็บข้อมูล
 

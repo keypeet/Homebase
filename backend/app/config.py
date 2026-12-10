@@ -18,7 +18,11 @@ def default_data_root() -> Path:
     env_dir = _env("HOMEBASE_DATA_DIR", "PLAINMARK_DATA_DIR")
     if env_dir:
         return Path(env_dir).expanduser().resolve()
-    return (Path.home() / "HomebaseData").resolve()
+    homebase_dir = (Path.home() / "HomebaseData").resolve()
+    legacy_v2_dir = (Path.home() / "PlainMarkData").resolve()
+    if not homebase_dir.exists() and legacy_v2_dir.is_dir():
+        return legacy_v2_dir
+    return homebase_dir
 
 
 def _model_dir(env_var: str, fallback_env_var: str, name: str) -> Path:

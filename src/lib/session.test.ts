@@ -45,6 +45,20 @@ describe('session (localStorage fallback in jsdom)', () => {
     expect(localStorage.getItem('homebase:session:v2')).toBe(JSON.stringify(legacy));
   });
 
+  it('does not copy corrupted plainmark:session:v2 into homebase:session:v2', async () => {
+    localStorage.setItem('plainmark:session:v2', '{not json');
+    expect(await loadSession()).toBeNull();
+    expect(localStorage.getItem('homebase:session:v2')).toBeNull();
+  });
+
+  it('falls back to valid plainmark:session:v2 when homebase:session:v2 is corrupted', async () => {
+    const legacy = makeSession({ activeTabId: 'rescued-tab' });
+    localStorage.setItem('homebase:session:v2', '{broken json');
+    localStorage.setItem('plainmark:session:v2', JSON.stringify(legacy));
+    expect(await loadSession()).toEqual(legacy);
+    expect(localStorage.getItem('homebase:session:v2')).toBe(JSON.stringify(legacy));
+  });
+
   it('returns null when nothing is stored', async () => {
     expect(await loadSession()).toBeNull();
   });

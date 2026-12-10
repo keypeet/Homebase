@@ -78,11 +78,14 @@ function migrateLegacySettingsStorage(): void {
     if (!localStorage.getItem(SETTINGS_STORAGE_KEY)) {
       const legacy = localStorage.getItem(LEGACY_SETTINGS_STORAGE_KEY);
       if (legacy) {
-        localStorage.setItem(SETTINGS_STORAGE_KEY, legacy);
+        const parsed = JSON.parse(legacy);
+        if (parsed && typeof parsed === 'object') {
+          localStorage.setItem(SETTINGS_STORAGE_KEY, legacy);
+        }
       }
     }
   } catch {
-    // ignore storage errors
+    // ignore storage or JSON parse errors
   }
 }
 
