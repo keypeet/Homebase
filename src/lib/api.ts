@@ -48,10 +48,12 @@ export interface ClosedItem {
   restoredAt: number | null;
 }
 
+export type AiEffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
 export interface AiRoleConfig {
   provider: string;
   model: string;
-  effort: 'low' | 'medium' | 'high';
+  effort: AiEffortLevel;
 }
 
 export interface BackendSettings {
@@ -333,6 +335,12 @@ export interface KnowledgeDigest {
   provenance?: InsightsProvenance | null;
 }
 
+export interface CliModelChoice {
+  id: string;
+  label?: string;
+  tier?: string;
+}
+
 export interface CliInfo {
   name: string;
   label: string;
@@ -340,7 +348,10 @@ export interface CliInfo {
   available: boolean;
   executable: string | null;
   efforts: string[];
-  models: string[];
+  defaultModel?: string;
+  heavyModel?: string;
+  hidden?: boolean;
+  models: Array<string | CliModelChoice>;
 }
 
 export interface CliCache {

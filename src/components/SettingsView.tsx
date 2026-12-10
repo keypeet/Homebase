@@ -11,6 +11,14 @@ import {
   Users
 } from 'lucide-react';
 import {
+  EFFORT_LABELS,
+  getDefaultEffortForProvider,
+  getDefaultModelForRole,
+  getProviderEfforts,
+  getProviderModels,
+  getVisibleProviders
+} from '../lib/aiCatalog';
+import {
   apiCreateVoiceprint,
   apiDeleteContact,
   apiDeleteVoiceprint,
@@ -20,6 +28,7 @@ import {
   apiRunBackup,
   apiSmartSync,
   apiUpsertContact,
+  type AiEffortLevel,
   type AiRoleConfig,
   type ContactItem,
   type VoiceprintItem
@@ -66,15 +75,6 @@ const AI_ROLES: Array<{ key: 'insights' | 'meetings' | 'knowledge' | 'assistant'
   { key: 'meetings', label: 'สรุปประชุม' },
   { key: 'knowledge', label: 'ย่อยความรู้' },
   { key: 'assistant', label: 'แชทผู้ช่วย AI ส่วนตัว' }
-];
-
-const PROVIDERS = [
-  { id: 'lms', label: 'LM Studio (Local ฟรี)' },
-  { id: 'claude', label: 'Claude CLI' },
-  { id: 'grok', label: 'Grok CLI' },
-  { id: 'codex', label: 'Codex CLI' },
-  { id: 'gemini', label: 'Gemini CLI' },
-  { id: 'opencode', label: 'OpenCode' }
 ];
 
 export function SettingsView({ onNotice }: SettingsViewProps) {
@@ -179,7 +179,10 @@ export function SettingsView({ onNotice }: SettingsViewProps) {
                   <Sparkles size={18} />
                   <strong>ผู้ช่วย AI</strong>
                   <span className="muted" style={{ fontSize: 12.5 }}>
-                    ค่าเริ่มต้น: {backendSettings?.aiDefaults?.insights?.provider || 'lms'} (Local)
+                    ค่าเริ่มต้น: {backendSettings?.aiDefaults?.insights?.provider || 'lms'}
+                    {backendSettings?.aiDefaults?.insights?.model
+                      ? ` / ${backendSettings.aiDefaults.insights.model}`
+                      : ''}
                   </span>
                 </button>
                 <button
@@ -347,18 +350,20 @@ export function SettingsView({ onNotice }: SettingsViewProps) {
 
             {cliCache && (
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                {Object.values(cliCache.clis).map((cli) => (
-                  <span
-                    key={cli.name}
-                    className="rail-count"
-                    style={{
-                      background: cli.available ? 'var(--ok-soft)' : 'var(--surface-3)',
-                      color: cli.available ? 'var(--ok)' : 'var(--ink-3)'
-                    }}
-                  >
-                    {cli.label}: {cli.available ? 'พร้อมใช้' : 'ไม่พบใน PATH'}
-                  </span>
-                ))}
+                {Object.values(cliCache.clis)
+                  .filter((cli) => !cli.hidden)
+                  .map((cli) => (
+                    <span
+                      key={cli.name}
+                      className="rail-count"
+                      style={{
+                        background: cli.available ? 'var(--ok-soft)' : 'var(--surface-3)',
+                        color: cli.available ? 'var(--ok)' : 'var(--ink-3)'
+                      }}
+                    >
+                      {cli.label}: {cli.available ? 'พร้อมใช้' : 'ไม่พบใน PATH'}
+                    </span>
+                  ))}
               </div>
             )}
 
@@ -366,8 +371,18 @@ export function SettingsView({ onNotice }: SettingsViewProps) {
               const cfg = backendSettings?.aiDefaults?.[role.key] ?? {
                 provider: 'lms',
                 model: '',
-                effort: 'medium'
+                effort: 'medium' as AiEffortLevel
               };
+              const providerOptions = getVisibleProviders(cfg.provider, cliCache);
+              const modelOptions = getProviderModels(cfg.provider, cliCache, cfg.model);
+              const selectedModel = modelOptions.some((m) => m.id === cfg.model)
+                ? cfg.model
+                : getDefaultModelForRole(cfg.provider, role.key, cliCache);
+              const effortOptions = getProviderEfforts(cfg.provider, cliCache);
+              const selectedEffort = effortOptions.includes(cfg.effort)
+                ? cfg.effort
+                : getDefaultEffortForProvider(cfg.provider, cfg.effort, cliCache);
+
               return (
                 <div
                   key={role.key}
@@ -383,33 +398,55 @@ export function SettingsView({ onNotice }: SettingsViewProps) {
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                     <select
                       className="settings-select"
+                      aria-label={`ค่าย AI สำหรับ${role.label}`}
                       value={cfg.provider}
-                      onChange={(e) => updateAiRole(role.key, { provider: e.target.value })}
+                      onChange={(e) => {
+                        const nextProvider = e.target.value;
+                        updateAiRole(role.key, {
+                          provider: nextProvider,
+                          model: getDefaultModelForRole(nextProvider, role.key, cliCache),
+                          effort: getDefaultEffortForProvider(nextProvider, cfg.effort, cliCache)
+                        });
+                      }}
                     >
-                      {PROVIDERS.map((p) => (
+                      {providerOptions.map((p) => (
                         <option key={p.id} value={p.id}>
                           {p.label}
                         </option>
                       ))}
                     </select>
-                    <input
-                      className="settings-input"
-                      placeholder="ชื่อโมเดล (เว้นว่างใช้ค่าเริ่มต้น)"
-                      value={cfg.model}
-                      onChange={(e) => updateAiRole(role.key, { model: e.target.value })}
-                    />
                     <select
                       className="settings-select"
-                      value={cfg.effort}
+                      aria-label={`โมเดลสำหรับ${role.label}`}
+                      value={selectedModel}
+                      onChange={(e) => updateAiRole(role.key, { model: e.target.value })}
+                    >
+                      {modelOptions.map((m) => (
+                        <option key={m.id || '__auto__'} value={m.id}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      className="settings-select"
+                      aria-label={`ระดับความลึกสำหรับ${role.label}`}
+                      value={effortOptions.length > 0 ? selectedEffort : ''}
+                      disabled={effortOptions.length === 0}
                       onChange={(e) =>
                         updateAiRole(role.key, {
-                          effort: e.target.value as 'low' | 'medium' | 'high'
+                          effort: e.target.value as AiEffortLevel
                         })
                       }
                     >
-                      <option value="low">เร็ว (Low)</option>
-                      <option value="medium">สมดุล (Medium)</option>
-                      <option value="high">ลึก (High)</option>
+                      {effortOptions.length === 0 ? (
+                        <option value="">—</option>
+                      ) : (
+                        effortOptions.map((ef) => (
+                          <option key={ef} value={ef}>
+                            {EFFORT_LABELS[ef]}
+                          </option>
+                        ))
+                      )}
                     </select>
                   </div>
                 </div>

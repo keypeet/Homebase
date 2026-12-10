@@ -91,14 +91,7 @@ DEFAULT_BOARD = {
     "customColors": [],
 }
 
-CLI_CANDIDATES = {
-    "claude": {"label": "Claude Code", "type": "cloud"},
-    "grok": {"label": "Grok CLI", "type": "cloud"},
-    "codex": {"label": "Codex CLI", "type": "cloud"},
-    "gemini": {"label": "Gemini CLI", "type": "cloud"},
-    "opencode": {"label": "OpenCode", "type": "cloud"},
-    "lms": {"label": "LM Studio", "type": "local"},
-}
+CLI_CANDIDATES = summarize.PROVIDER_CATALOG
 
 
 def sanitize_name(name: str, fallback: str = "untitled") -> str:
@@ -1067,20 +1060,68 @@ class WorkspaceStorage:
             _atomic_write_json(self.settings_file, updated)
             return updated
 
+    @staticmethod
+    def _build_cli_entry(
+        name: str,
+        meta: dict,
+        *,
+        available: bool,
+        executable: str | None,
+        lms_models: list | None = None,
+    ) -> dict:
+        if name == "lms":
+            models: list[dict] = []
+            for item in lms_models or []:
+                if isinstance(item, dict):
+                    mid = str(item.get("id") or "").strip()
+                    if mid:
+                        models.append(
+                            {
+                                "id": mid,
+                                "label": str(item.get("label") or mid),
+                                "tier": "local",
+                            }
+                        )
+                elif isinstance(item, str) and item.strip():
+                    models.append({"id": item.strip(), "label": item.strip(), "tier": "local"})
+        else:
+            models = [dict(m) for m in (meta.get("models") or [])]
+        return {
+            "name": name,
+            "label": meta["label"],
+            "type": meta["type"],
+            "available": available,
+            "executable": executable,
+            "efforts": list(meta.get("efforts") or []),
+            "defaultModel": str(meta.get("defaultModel") or ""),
+            "heavyModel": str(meta.get("heavyModel") or ""),
+            "hidden": bool(meta.get("hidden", False)),
+            "models": models,
+        }
+
     def discover_cli_models(self) -> dict:
         with self._op_lock:
             clis: dict[str, dict] = {}
-            for name, meta in CLI_CANDIDATES.items():
-                exe = shutil.which(name)
-                clis[name] = {
-                    "name": name,
-                    "label": meta["label"],
-                    "type": meta["type"],
-                    "available": exe is not None,
-                    "executable": exe,
-                    "efforts": ["low", "medium", "high"],
-                    "models": [],
-                }
+            for name, meta in summarize.PROVIDER_CATALOG.items():
+                cmd = summarize.resolve_cli_binary(name)
+                exe = cmd[0] if cmd else None
+                if name == "lms":
+                    lms_models = summarize.list_lmstudio_models()
+                    available = bool(lms_models) or cmd is not None
+                    clis[name] = self._build_cli_entry(
+                        name,
+                        meta,
+                        available=available,
+                        executable=exe,
+                        lms_models=lms_models,
+                    )
+                else:
+                    clis[name] = self._build_cli_entry(
+                        name,
+                        meta,
+                        available=cmd is not None,
+                        executable=exe,
+                    )
             payload = {
                 "discoveredAt": _now_ms(),
                 "clis": clis,
@@ -1088,9 +1129,28 @@ class WorkspaceStorage:
             _atomic_write_json(self.cli_cache_file, payload)
             return payload
 
-    def get_cli_models_cache(self) -> dict | None:
-        data = _read_json(self.cli_cache_file, None)
-        return data if isinstance(data, dict) else None
+    def get_cli_models_cache(self) -> dict:
+        cached = _read_json(self.cli_cache_file, None)
+        cached_clis = cached.get("clis") if isinstance(cached, dict) else {}
+        if not isinstance(cached_clis, dict):
+            cached_clis = {}
+        clis: dict[str, dict] = {}
+        for name, meta in summarize.PROVIDER_CATALOG.items():
+            prev = cached_clis.get(name) if isinstance(cached_clis.get(name), dict) else {}
+            raw_exe = prev.get("executable")
+            raw_models = prev.get("models") if name == "lms" else None
+            clis[name] = self._build_cli_entry(
+                name,
+                meta,
+                available=bool(prev.get("available", False)),
+                executable=raw_exe if isinstance(raw_exe, str) else None,
+                lms_models=raw_models if isinstance(raw_models, list) else None,
+            )
+        discovered_at = int(cached.get("discoveredAt") or 0) if isinstance(cached, dict) else 0
+        return {
+            "discoveredAt": discovered_at,
+            "clis": clis,
+        }
 
     # ---------- Meetings (with inbox/broken exclusion & .history/ snapshots) ----------
 

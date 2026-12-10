@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import types
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -90,7 +92,7 @@ def test_summarize_api_enforces_privacy_gate_and_saves_provenance(
     client.patch(f"/api/meetings/{mid}", json={"visibility": "shareable"})
     seen_prompts: list[str] = []
 
-    def fake_cli(provider: str, prompt: str, model=None):
+    def fake_cli(provider: str, prompt: str, model=None, effort=None):
         seen_prompts.append(prompt)
         return ('{"summary": "- แชร์สรุป", "actionItems": []}', f"{provider}-sonnet")
 
@@ -99,3 +101,136 @@ def test_summarize_api_enforces_privacy_gate_and_saves_provenance(
     assert cloud_res.status_code == 200
     assert "พีท" not in seen_prompts[0]
     assert cloud_res.json()["provenance"]["provider"] == "claude"
+
+
+def test_agy_and_gemini_models_are_strictly_separated() -> None:
+    assert summarize.is_model_compatible("agy", "gemini-4-neon") is True
+    assert summarize.is_model_compatible("agy", "gemini-4-hydrogen-high") is True
+    assert summarize.is_model_compatible("agy", "gemini-3.8-flash") is True
+    assert summarize.is_model_compatible("agy", "gemini-2.5-pro") is False
+
+    assert summarize.is_model_compatible("gemini", "gemini-2.5-pro") is True
+    assert summarize.is_model_compatible("gemini", "gemini-4-neon") is False
+
+    assert summarize.normalize_provider_model("agy", "gemini-2.5-pro") == "gemini-4-hydrogen"
+    assert (
+        summarize.normalize_provider_model("agy", "gemini-2.5-pro", heavy=True)
+        == "gemini-4-neon"
+    )
+    assert summarize.normalize_provider_model("gemini", "gemini-4-neon") == "gemini-2.5-flash"
+
+    assert summarize.resolve_agy_model("gemini-4-neon", "xhigh") == ("gemini-4-neon-xhigh", "")
+    assert summarize.resolve_agy_model("gemini-4-hydrogen-low", "high") == (
+        "gemini-4-hydrogen-high",
+        "",
+    )
+    assert summarize.resolve_agy_model("gemini-3.8-flash", "medium") == (
+        "gemini-3.8-flash",
+        "medium",
+    )
+
+
+def test_opencode_restricts_to_two_configured_models() -> None:
+    assert summarize.normalize_provider_model("opencode", "") == "opencode-go/deepseek-v4.1-flash"
+    assert (
+        summarize.normalize_provider_model("opencode", "deepseek")
+        == "opencode-go/deepseek-v4.1-flash"
+    )
+    assert summarize.normalize_provider_model("opencode", "glm") == "opencode-go/glm-5.3-flash"
+    assert (
+        summarize.normalize_provider_model("opencode", "opencode-go/glm-5.3-flash")
+        == "opencode-go/glm-5.3-flash"
+    )
+    assert (
+        summarize.normalize_provider_model("opencode", "anthropic/claude-opus")
+        == "opencode-go/deepseek-v4.1-flash"
+    )
+
+
+def test_discover_cli_models_includes_agy_and_two_opencode_models(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        summarize,
+        "resolve_cli_binary",
+        lambda p: [f"/bin/{p}"] if p != "lms" else None,
+    )
+    monkeypatch.setattr(summarize, "list_lmstudio_models", lambda: ["qwen3-8b"])
+
+    client = TestClient(create_app(data_root=tmp_path / "PlainMarkData"))
+    res = client.post("/api/cli/discover")
+    assert res.status_code == 200
+    clis = res.json()["clis"]
+
+    assert "agy" in clis
+    assert clis["agy"]["hidden"] is False
+    assert [m["id"] for m in clis["agy"]["models"]] == [
+        "gemini-4-hydrogen",
+        "gemini-4-neon",
+        "gemini-4-argon",
+        "gemini-4-carbon",
+        "gemini-3.8-flash",
+    ]
+    assert clis["gemini"]["hidden"] is True
+    assert [m["id"] for m in clis["opencode"]["models"]] == [
+        "opencode-go/deepseek-v4.1-flash",
+        "opencode-go/glm-5.3-flash",
+    ]
+    assert [m["id"] for m in clis["lms"]["models"]] == ["qwen3-8b"]
+
+
+def test_call_cli_passes_provider_model_and_effort_flags(monkeypatch) -> None:
+    calls: list[list[str]] = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        prov_bin = Path(cmd[0]).name
+        if prov_bin == "agy":
+            out = json.dumps({"response": "agy-ok", "model": "gemini-4-neon-xhigh"})
+        elif prov_bin == "grok":
+            out = json.dumps({"text": "grok-ok", "model": "grok-4.7"})
+        elif prov_bin == "opencode":
+            out = "\n".join([
+                json.dumps({"type": "text", "part": {"text": "oc-ok"}}),
+                json.dumps(
+                    {"type": "step_finish", "part": {"model": "opencode-go/glm-5.3-flash"}}
+                ),
+            ])
+        elif prov_bin == "codex":
+            out_idx = cmd.index("-o") + 1
+            Path(cmd[out_idx]).write_text("codex-ok", encoding="utf-8")
+            out = ""
+        else:
+            out = "claude-ok"
+        return types.SimpleNamespace(returncode=0, stdout=out, stderr="")
+
+    monkeypatch.setattr(summarize, "resolve_cli_binary", lambda p: [f"/bin/{p}"])
+    monkeypatch.setattr(summarize.subprocess, "run", fake_run)
+
+    txt, mod = summarize.call_cli("agy", "hi", model="gemini-4-neon", effort="xhigh")
+    assert txt == "agy-ok"
+    assert mod == "gemini-4-neon-xhigh"
+    assert "--model" in calls[-1] and "gemini-4-neon-xhigh" in calls[-1]
+
+    txt, mod = summarize.call_cli("claude", "hi", model="opus", effort="max")
+    assert txt == "claude-ok"
+    assert mod == "opus"
+    assert "--model" in calls[-1] and "opus" in calls[-1]
+    assert "--effort" in calls[-1] and "max" in calls[-1]
+
+    txt, mod = summarize.call_cli("codex", "hi", model="gpt-5.6-terra", effort="high")
+    assert txt == "codex-ok"
+    assert mod == "gpt-5.6-terra"
+    assert "-m" in calls[-1] and "gpt-5.6-terra" in calls[-1]
+    assert 'model_reasoning_effort="high"' in calls[-1]
+
+    txt, mod = summarize.call_cli("grok", "hi", model="grok-4.7", effort="xhigh")
+    assert txt == "grok-ok"
+    assert mod == "grok-4.7"
+    assert "-m" in calls[-1] and "grok-4.7" in calls[-1]
+    assert "--reasoning-effort" in calls[-1] and "xhigh" in calls[-1]
+
+    txt, mod = summarize.call_cli("opencode", "hi", model="glm")
+    assert txt == "oc-ok"
+    assert mod == "opencode-go/glm-5.3-flash"
+    assert "-m" in calls[-1] and "opencode-go/glm-5.3-flash" in calls[-1]

@@ -1,5 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Globe, Loader2, Lock, Send, ShieldAlert, Sparkles, X } from 'lucide-react';
+import {
+  getDefaultEffortForProvider,
+  getDefaultModelForRole,
+  getProviderModels,
+  getVisibleProviders
+} from '../lib/aiCatalog';
 import { apiQueryAssistant, type AssistantQueryResponse } from '../lib/api';
 import { useNotesStore } from '../store/notesStore';
 import { useSettingsStore } from '../store/settingsStore';
@@ -17,18 +23,9 @@ interface ChatTurn {
   error?: string;
 }
 
-const PROVIDERS = [
-  { id: 'lms', label: 'LM Studio (Local ฟรี)' },
-  { id: 'claude', label: 'Claude CLI' },
-  { id: 'grok', label: 'Grok CLI' },
-  { id: 'codex', label: 'Codex CLI' },
-  { id: 'gemini', label: 'Gemini CLI' },
-  { id: 'opencode', label: 'OpenCode' }
-];
-
 export function AssistantDrawer({ open, onClose, onOpenNoteByPath }: AssistantDrawerProps) {
   const { activeScope, projects } = useNotesStore();
-  const { backendSettings, patchBackendSettings } = useSettingsStore();
+  const { backendSettings, cliCache, patchBackendSettings } = useSettingsStore();
 
   const assistantCfg = backendSettings?.aiDefaults?.assistant;
   const [provider, setProvider] = useState(assistantCfg?.provider || 'lms');
@@ -48,6 +45,18 @@ export function AssistantDrawer({ open, onClose, onOpenNoteByPath }: AssistantDr
   useEffect(() => {
     setIncludeAllScopes(false);
   }, [activeScope]);
+
+  const providerOptions = useMemo(
+    () => getVisibleProviders(provider, cliCache),
+    [provider, cliCache]
+  );
+  const modelOptions = useMemo(
+    () => getProviderModels(provider, cliCache, model),
+    [provider, cliCache, model]
+  );
+  const selectedModel = modelOptions.some((m) => m.id === model)
+    ? model
+    : getDefaultModelForRole(provider, 'assistant', cliCache);
 
   const scopeLabel = useMemo(() => {
     if (includeAllScopes || activeScope === 'all') return 'ทุกโปรเจค (ทั้งระบบ)';
@@ -73,7 +82,7 @@ export function AssistantDrawer({ open, onClose, onOpenNoteByPath }: AssistantDr
         scope: activeScope,
         includeAllScopes,
         provider,
-        model
+        model: selectedModel
       });
       setTurns((prev) => prev.map((t) => (t.id === turnId ? { ...t, response: res } : t)));
     } catch (err) {
@@ -105,42 +114,56 @@ export function AssistantDrawer({ open, onClose, onOpenNoteByPath }: AssistantDr
             value={provider}
             onChange={(e) => {
               const nextProvider = e.target.value;
+              const nextModel = getDefaultModelForRole(nextProvider, 'assistant', cliCache);
+              const nextEffort = getDefaultEffortForProvider(
+                nextProvider,
+                assistantCfg?.effort,
+                cliCache
+              );
               setProvider(nextProvider);
+              setModel(nextModel);
               void patchBackendSettings({
                 aiDefaults: {
                   assistant: {
                     provider: nextProvider,
-                    model,
-                    effort: assistantCfg?.effort ?? 'medium'
+                    model: nextModel,
+                    effort: nextEffort
                   }
                 }
               });
             }}
           >
-            {PROVIDERS.map((p) => (
+            {providerOptions.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.label}
               </option>
             ))}
           </select>
-          <input
-            className="settings-input"
-            style={{ width: 130 }}
-            placeholder="รุ่นโมเดล…"
-            value={model}
-            onChange={(e) => setModel(e.target.value)}
-            onBlur={() => {
+          <select
+            className="settings-select"
+            style={{ flex: 1, minWidth: 135 }}
+            aria-label="เลือกรุ่นโมเดล"
+            value={selectedModel}
+            onChange={(e) => {
+              const nextModel = e.target.value;
+              setModel(nextModel);
               void patchBackendSettings({
                 aiDefaults: {
                   assistant: {
                     provider,
-                    model,
-                    effort: assistantCfg?.effort ?? 'medium'
+                    model: nextModel,
+                    effort: getDefaultEffortForProvider(provider, assistantCfg?.effort, cliCache)
                   }
                 }
               });
             }}
-          />
+          >
+            {modelOptions.map((m) => (
+              <option key={m.id || '__auto__'} value={m.id}>
+                {m.label}
+              </option>
+            ))}
+          </select>
         </div>
 
         <div className="assistant-scope-bar">

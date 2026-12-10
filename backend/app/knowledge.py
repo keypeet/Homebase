@@ -542,10 +542,16 @@ def _item_source_hash(item: dict) -> str:
     return h.hexdigest()
 
 
-def _invoke_ai(prompt: str, *, provider: str, model: str) -> tuple[str, str]:
+def _invoke_ai(
+    prompt: str,
+    *,
+    provider: str,
+    model: str,
+    effort: str = "medium",
+) -> tuple[str, str]:
     if not privacy.is_cloud_provider(provider):
         return summarize.call_lmstudio(prompt, model=model)
-    return summarize.call_cli(provider, prompt, model=model)
+    return summarize.call_cli(provider, prompt, model=model, effort=effort)
 
 
 def summarize_knowledge_item(
@@ -586,7 +592,7 @@ def summarize_knowledge_item(
         + body
     )
 
-    raw, used_model = _invoke_ai(prompt, provider=provider, model=model)
+    raw, used_model = _invoke_ai(prompt, provider=provider, model=model, effort=effort)
     parsed = parse_item_summary_json(raw, set(slugs_list))
     return {
         **parsed,
@@ -722,7 +728,7 @@ def generate_daily_digest(
         + "\n".join(item_lines)
     )
 
-    raw, used_model = _invoke_ai(prompt, provider=provider, model=model)
+    raw, used_model = _invoke_ai(prompt, provider=provider, model=model, effort=effort)
     parsed = parse_digest_json(raw, items)
     provenance = {
         "provider": provider,
