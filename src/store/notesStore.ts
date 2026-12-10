@@ -172,8 +172,13 @@ export const useNotesStore = create<NotesState>((set, get) => {
     editProject: (slug, patch) =>
       enqueueNoteOp(async () => {
         const updated = await updateProject(slug, patch);
-        if (get().selectedProjectSlug === slug) {
-          set({ selectedProjectSlug: updated.slug, activeScope: `project:${updated.slug}` });
+        const state = get();
+        if (state.selectedProjectSlug === slug || state.activeScope === `project:${slug}`) {
+          set({
+            selectedProjectSlug: updated.slug,
+            activeScope:
+              state.activeScope === `project:${slug}` ? `project:${updated.slug}` : state.activeScope
+          });
         }
         await refreshInternal();
         return updated;

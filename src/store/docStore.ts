@@ -100,6 +100,7 @@ interface DocState {
   closeOtherTabs: (tabId: string) => void;
   closeTabsToRight: (tabId: string) => void;
   syncNoteMeta: (oldPath: string, next: { path: string; name: string; projectSlug: string }) => void;
+  syncProjectSlug: (oldSlug: string, newSlug: string) => void;
   closeNotePath: (notePath: string) => void;
   hydrate: (session: HydrateSession) => void;
   hydrateTabs: (payload: HydrateTabsPayload) => void;
@@ -276,6 +277,24 @@ export const useDocStore = create<DocState>((set, get) => ({
       if (tab.notePath !== oldPath) return tab;
       changed = true;
       return { ...tab, notePath: next.path, title: next.name, projectSlug: next.projectSlug };
+    });
+    if (changed) set(activeFields(nextTabs, activeTabId));
+  },
+
+  syncProjectSlug: (oldSlug, newSlug) => {
+    if (!oldSlug || oldSlug === newSlug) return;
+    const { tabs, activeTabId } = get();
+    const oldPrefix = `projects/${oldSlug}/`;
+    const newPrefix = `projects/${newSlug}/`;
+    let changed = false;
+    const nextTabs = tabs.map((tab) => {
+      if (tab.projectSlug !== oldSlug) return tab;
+      changed = true;
+      const nextNotePath =
+        tab.notePath && tab.notePath.replace(/\\/g, '/').startsWith(oldPrefix)
+          ? `${newPrefix}${tab.notePath.replace(/\\/g, '/').slice(oldPrefix.length)}`
+          : tab.notePath;
+      return { ...tab, projectSlug: newSlug, notePath: nextNotePath };
     });
     if (changed) set(activeFields(nextTabs, activeTabId));
   },

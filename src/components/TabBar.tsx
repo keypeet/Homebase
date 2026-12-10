@@ -1,4 +1,4 @@
-import { Download, FileText, FolderOpen, Plus, Save, X } from 'lucide-react';
+import { Download, FileText, FolderOpen, MoreHorizontal, Plus, Save, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useDocStore } from '../store/docStore';
 
@@ -12,20 +12,20 @@ interface TabBarProps {
 export function TabBar({ onNewTab, onOpenExternal, onSaveAll, onExport }: TabBarProps) {
   const { tabs, activeTabId, setActiveTab, closeTab, closeOtherTabs, closeTabsToRight } = useDocStore();
   const [contextMenu, setContextMenu] = useState<{ tabId: string; x: number; y: number } | null>(null);
+  const [actionsOpen, setActionsOpen] = useState(false);
 
   useEffect(() => {
-    if (!contextMenu) return;
-    const dismiss = () => setContextMenu(null);
+    if (!contextMenu && !actionsOpen) return;
+    const dismiss = () => {
+      setContextMenu(null);
+      setActionsOpen(false);
+    };
     window.addEventListener('mousedown', dismiss);
     return () => window.removeEventListener('mousedown', dismiss);
-  }, [contextMenu]);
+  }, [contextMenu, actionsOpen]);
 
   return (
     <header className="tabbar">
-      <div className="tabbar-brand" title="PlainMark v2 — Local Project Notes">
-        <span className="brand-logo">P</span>
-      </div>
-
       <div className="tabs-strip" role="tablist">
         {tabs.map((tab) => {
           const active = tab.id === activeTabId;
@@ -55,7 +55,7 @@ export function TabBar({ onNewTab, onOpenExternal, onSaveAll, onExport }: TabBar
                 type="button"
                 className="tab-close"
                 aria-label={`ปิด ${tab.title}`}
-                title="ปิดแท็บ (Ctrl+W)"
+                title="ปิดแท็บนี้ (ไม่ลบไฟล์) (Ctrl+W)"
                 onClick={(e) => {
                   e.stopPropagation();
                   closeTab(tab.id);
@@ -78,19 +78,57 @@ export function TabBar({ onNewTab, onOpenExternal, onSaveAll, onExport }: TabBar
         </button>
       </div>
 
-      <div className="tabbar-actions">
-        <button type="button" className="top-mini-btn" title="เปิดไฟล์ .md/.txt จากเครื่อง (Ctrl+O)" onClick={onOpenExternal}>
-          <FolderOpen size={14} /> Open
+      <div className="tabbar-actions" onMouseDown={(e) => e.stopPropagation()}>
+        <button
+          type="button"
+          className={`top-mini-btn ${actionsOpen ? 'active' : ''}`}
+          title="เปิดไฟล์ / บันทึก / ส่งออก"
+          aria-label="เมนูไฟล์และส่งออก"
+          onClick={() => setActionsOpen((v) => !v)}
+        >
+          <MoreHorizontal size={15} />
         </button>
-        <button type="button" className="top-mini-btn" title="บันทึกทุกแท็บ (Ctrl+Shift+S)" onClick={onSaveAll}>
-          <Save size={14} /> Save All
-        </button>
-        <button type="button" className="top-mini-btn" title="ส่งออกเป็นไฟล์ .md เดี่ยว (ฝังรูป)" onClick={() => onExport('md')}>
-          <Download size={14} /> .md
-        </button>
-        <button type="button" className="top-mini-btn" title="ส่งออกเป็น .txt" onClick={() => onExport('txt')}>
-          .txt
-        </button>
+
+        {actionsOpen && (
+          <div className="tab-actions-menu">
+            <button
+              type="button"
+              onClick={() => {
+                setActionsOpen(false);
+                onOpenExternal();
+              }}
+            >
+              <FolderOpen size={14} /> เปิดไฟล์จากเครื่อง (Ctrl+O)
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActionsOpen(false);
+                onSaveAll();
+              }}
+            >
+              <Save size={14} /> บันทึกทุกแท็บ (Ctrl+Shift+S)
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActionsOpen(false);
+                onExport('md');
+              }}
+            >
+              <Download size={14} /> ส่งออก .md (ฝังรูป)
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActionsOpen(false);
+                onExport('txt');
+              }}
+            >
+              <FileText size={14} /> ส่งออก .txt
+            </button>
+          </div>
+        )}
       </div>
 
       {contextMenu && (

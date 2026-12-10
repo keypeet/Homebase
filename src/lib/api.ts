@@ -878,6 +878,14 @@ export function apiConfirmInboxMeeting(
   );
 }
 
+export function apiDismissInboxMeeting(
+  meetingId: string
+): Promise<{ dismissed: boolean; id: string; restoredPath?: string | null }> {
+  return requestJson(`/api/meetings/${encodeURIComponent(meetingId)}/dismiss`, {
+    method: 'POST'
+  });
+}
+
 export function apiNameMeetingSpeaker(
   meetingId: string,
   speakerId: string,

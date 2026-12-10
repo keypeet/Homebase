@@ -39,6 +39,7 @@ import {
   apiDeleteMeeting,
   apiDeleteMeetingKeyframe,
   apiDeleteVoiceprint,
+  apiDismissInboxMeeting,
   apiFixMeetingTerms,
   apiGetMeeting,
   apiListContacts,
@@ -129,6 +130,7 @@ export function MeetingsView({ onNotice }: MeetingsViewProps) {
   const [summarizing, setSummarizing] = useState(false);
   const [scanningWatch, setScanningWatch] = useState(false);
   const [confirmingInbox, setConfirmingInbox] = useState(false);
+  const [dismissingId, setDismissingId] = useState<string | null>(null);
   const [inboxTargetSlug, setInboxTargetSlug] = useState('');
   const videoRef = useRef<HTMLVideoElement>(null);
 
@@ -372,6 +374,23 @@ export function MeetingsView({ onNotice }: MeetingsViewProps) {
       onNotice('สแกนโฟลเดอร์อัดไม่สำเร็จ');
     } finally {
       setScanningWatch(false);
+    }
+  };
+
+  const handleDismissInbox = async (meeting: MeetingRecord) => {
+    if (dismissingId) return;
+    setDismissingId(meeting.id);
+    try {
+      await apiDismissInboxMeeting(meeting.id);
+      if (selectedMeeting?.id === meeting.id) {
+        setSelectedMeeting(null);
+      }
+      await loadMeetings();
+      onNotice('ซ่อนไฟล์นี้แล้ว — จะไม่แสดงในการสแกนครั้งถัดไป');
+    } catch {
+      onNotice('ซ่อนไฟล์ไม่สำเร็จ');
+    } finally {
+      setDismissingId(null);
     }
   };
 
@@ -627,6 +646,15 @@ export function MeetingsView({ onNotice }: MeetingsViewProps) {
                 onClick={() => setSelectedMeeting(null)}
               >
                 เก็บไว้ในกล่องรับก่อน
+              </button>
+              <button
+                type="button"
+                className="v5-btn danger"
+                disabled={confirmingInbox || dismissingId === selectedMeeting.id}
+                title="ไฟล์นี้ไม่เกี่ยวข้อง — คืนไฟล์เดิมและไม่สแกนซ้ำอีก"
+                onClick={() => void handleDismissInbox(selectedMeeting)}
+              >
+                <X size={14} /> ไม่เกี่ยวข้อง (ไม่ต้องแสดงอีก)
               </button>
             </div>
           </div>
@@ -1321,28 +1349,54 @@ export function MeetingsView({ onNotice }: MeetingsViewProps) {
               </div>
             </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              {inboxItems.slice(0, 3).map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className="v5-btn primary"
-                  onClick={() => void openMeetingDetail(item)}
-                >
-                  ตรวจหลักฐาน: {item.title || item.id}
-                </button>
+              {inboxItems.slice(0, 5).map((item) => (
+                <div key={item.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <button
+                    type="button"
+                    className="v5-btn primary"
+                    onClick={() => void openMeetingDetail(item)}
+                  >
+                    ตรวจหลักฐาน: {item.title || item.id}
+                  </button>
+                  <button
+                    type="button"
+                    className="v5-btn danger"
+                    disabled={dismissingId === item.id}
+                    title="ไฟล์นี้ไม่เกี่ยวข้อง — ซ่อนถาวรและไม่สแกนซ้ำ"
+                    onClick={() => void handleDismissInbox(item)}
+                  >
+                    <X size={13} /> ไม่เกี่ยวข้อง
+                  </button>
+                </div>
               ))}
             </div>
           </div>
         )}
 
         {brokenItems.length > 0 && (
-          <div className="meetings-error-card">
-            <AlertTriangle size={16} />
-            <div>
-              <strong>พบไฟล์อัดไม่สมบูรณ์ {brokenItems.length} รายการใน broken/</strong>
-              <div className="muted" style={{ fontSize: 12.5 }}>
-                {brokenItems.map((b) => b.title || b.id).join(', ')}
+          <div className="meetings-error-card" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <AlertTriangle size={16} />
+              <div>
+                <strong>พบไฟล์อัดไม่สมบูรณ์ {brokenItems.length} รายการใน broken/</strong>
+                <div className="muted" style={{ fontSize: 12.5 }}>
+                  {brokenItems.map((b) => b.title || b.id).join(', ')}
+                </div>
               </div>
+            </div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {brokenItems.slice(0, 5).map((b) => (
+                <button
+                  key={b.id}
+                  type="button"
+                  className="v5-btn danger"
+                  disabled={dismissingId === b.id}
+                  title={`ลบรายการเสีย "${b.title || b.id}" และไม่แสดงซ้ำ`}
+                  onClick={() => void handleDismissInbox(b)}
+                >
+                  <X size={13} /> ซ่อน: {b.title || b.id}
+                </button>
+              ))}
             </div>
           </div>
         )}

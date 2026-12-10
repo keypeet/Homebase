@@ -34,12 +34,12 @@ import { useSettingsStore } from '../store/settingsStore';
 import type { EditorApi, FormatResult } from '../types';
 import { NoteHistory } from './NoteHistory';
 
-type MenuKind = 'heading' | 'list' | 'table' | null;
+type MenuKind = 'heading' | 'list' | 'table' | 'width' | null;
 
 interface FormatToolbarProps {
   editorRef: RefObject<EditorApi>;
   onOpenFind: () => void;
-  onOpenGlobalSearch: () => void;
+  onOpenGlobalSearch?: () => void;
 }
 
 const headingItems = [
@@ -50,7 +50,7 @@ const headingItems = [
   { level: 0, label: 'Body (ปกติ)' }
 ];
 
-export function FormatToolbar({ editorRef, onOpenFind, onOpenGlobalSearch }: FormatToolbarProps) {
+export function FormatToolbar({ editorRef, onOpenFind }: FormatToolbarProps) {
   const content = useDocStore((state) => state.content);
   const { viewMode, toggleViewMode, wordWrap, toggleWordWrap, editorWidth, setEditorWidth } =
     useSettingsStore();
@@ -378,31 +378,50 @@ export function FormatToolbar({ editorRef, onOpenFind, onOpenGlobalSearch }: For
 
       <div className="spacer" />
 
-      <div className="v5-pill-switch" role="group" aria-label="ความกว้างกระดาษ">
+      <div className="fmt-menu-wrap">
         <button
           type="button"
-          className={editorWidth === 'narrow' ? 'active' : ''}
-          title="พอดีอ่าน 760px"
-          onClick={() => setEditorWidth('narrow')}
+          className={`fmt-btn ${openMenu === 'width' ? 'active' : ''}`}
+          title="ความกว้างกระดาษ"
+          onClick={() => setOpenMenu((m) => (m === 'width' ? null : 'width'))}
         >
-          760px
+          <span>{editorWidth === 'narrow' ? '760px' : editorWidth === 'full' ? '100%' : '1040px'}</span>
+          <ChevronDown size={12} />
         </button>
-        <button
-          type="button"
-          className={editorWidth === 'wide' ? 'active' : ''}
-          title="กว้าง 1040px"
-          onClick={() => setEditorWidth('wide')}
-        >
-          1040px
-        </button>
-        <button
-          type="button"
-          className={editorWidth === 'full' ? 'active' : ''}
-          title="เต็มจอ 100%"
-          onClick={() => setEditorWidth('full')}
-        >
-          100%
-        </button>
+        {openMenu === 'width' && (
+          <div className="fmt-popover align-right">
+            <button
+              type="button"
+              className={`fmt-popover-item ${editorWidth === 'narrow' ? 'active' : ''}`}
+              onClick={() => {
+                setEditorWidth('narrow');
+                setOpenMenu(null);
+              }}
+            >
+              760px (พอดีอ่าน)
+            </button>
+            <button
+              type="button"
+              className={`fmt-popover-item ${editorWidth === 'wide' ? 'active' : ''}`}
+              onClick={() => {
+                setEditorWidth('wide');
+                setOpenMenu(null);
+              }}
+            >
+              1040px (มาตรฐาน)
+            </button>
+            <button
+              type="button"
+              className={`fmt-popover-item ${editorWidth === 'full' ? 'active' : ''}`}
+              onClick={() => {
+                setEditorWidth('full');
+                setOpenMenu(null);
+              }}
+            >
+              100% (เต็มจอ)
+            </button>
+          </div>
+        )}
       </div>
 
       <button
@@ -418,17 +437,6 @@ export function FormatToolbar({ editorRef, onOpenFind, onOpenGlobalSearch }: For
       </button>
 
       <NoteHistory />
-
-      <button
-        type="button"
-        className="fmt-search-pill"
-        title="ค้นหาข้ามทุกโปรเจค (Ctrl+P)"
-        onClick={onOpenGlobalSearch}
-      >
-        <Search size={13} />
-        <span>ค้นหาโน้ต…</span>
-        <kbd>Ctrl+P</kbd>
-      </button>
 
       <button
         type="button"

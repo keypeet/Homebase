@@ -313,7 +313,7 @@ export function SettingsView({ onNotice }: SettingsViewProps) {
               <div className="live-preview-box">
                 <strong style={{ color: 'var(--accent-ink)' }}>ตัวอย่างหน้าตาสด (Live Preview)</strong>
                 <span>
-                  ข้อความตัวอย่างใน PlainMark — ปรับสี ฟอนต์ และขนาดตัวอักษรได้ทันทีโดยบันทึกไว้ใน{' '}
+                  ข้อความตัวอย่างใน Homebase — ปรับสี ฟอนต์ และขนาดตัวอักษรได้ทันทีโดยบันทึกไว้ใน{' '}
                   <code>settings.json</code>
                 </span>
               </div>

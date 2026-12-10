@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { ArrowRightCircle, Copy, FileText, Search, StickyNote, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { ArrowRightCircle, Copy, FilePlus2, FileText, Pencil, Search, StickyNote, Trash2, X } from 'lucide-react';
 import type { NoteMeta, ScratchMeta } from '../lib/api';
 import { apiReadScratch } from '../lib/api';
 import { useDocStore } from '../store/docStore';
@@ -9,6 +9,11 @@ import type { CloseReasonTarget } from './CloseReasonModal';
 interface NotesListCardProps {
   onOpenNote: (note: NoteMeta) => void;
   onOpenScratch: (scratch: ScratchMeta) => void;
+  onNewNote: () => void;
+  onNewScratch: () => void;
+  onQuickDeleteNote: (note: NoteMeta) => void;
+  onQuickDeleteScratch: (scratch: ScratchMeta) => void;
+  onRenameNote: (note: NoteMeta, nextTitle: string) => void;
   onRequestClose: (target: CloseReasonTarget) => void;
   onNotice: (message: string) => void;
 }
@@ -16,6 +21,11 @@ interface NotesListCardProps {
 export function NotesListCard({
   onOpenNote,
   onOpenScratch,
+  onNewNote,
+  onNewScratch,
+  onQuickDeleteNote,
+  onQuickDeleteScratch,
+  onRenameNote,
   onRequestClose,
   onNotice
 }: NotesListCardProps) {
@@ -24,6 +34,14 @@ export function NotesListCard({
   const activeScratchId = useDocStore((s) => s.scratchId);
   const [listMode, setListMode] = useState<'notes' | 'scratches'>('notes');
   const [searchQuery, setSearchQuery] = useState('');
+
+  useEffect(() => {
+    if (activeScratchId) {
+      setListMode('scratches');
+    } else if (activeNotePath) {
+      setListMode('notes');
+    }
+  }, [activeNotePath, activeScratchId]);
 
   const scopedNotes = useMemo(() => {
     const visibleProjects = projects.filter((p) => !p.hidden);
@@ -80,6 +98,15 @@ export function NotesListCard({
         </div>
       </div>
 
+      <div className="notes-list-actions">
+        <button type="button" className="v5-btn primary" onClick={onNewNote}>
+          <FilePlus2 size={13} /> โน้ตใหม่
+        </button>
+        <button type="button" className="v5-btn scratch" onClick={onNewScratch}>
+          <StickyNote size={13} /> ร่างใหม่
+        </button>
+      </div>
+
       <div className="notes-search-box">
         <Search size={14} className="muted" />
         <input
@@ -111,23 +138,47 @@ export function NotesListCard({
                       <FileText size={12} style={{ marginRight: 5, verticalAlign: '-1px' }} />
                       {note.name}
                     </span>
-                    <button
-                      type="button"
-                      className="note-mini-icon-btn"
-                      title="ปิด / ลบโน้ต"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onRequestClose({
-                          itemType: 'note',
-                          scope: note.scope || (note.projectSlug === '_general' ? 'general' : `project:${note.projectSlug}`),
-                          title: note.name,
-                          idOrPath: note.path,
-                          snapshot: { title: note.name, path: note.path }
-                        });
-                      }}
-                    >
-                      <Trash2 size={12} />
-                    </button>
+                    <div className="note-card-actions" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        className="note-mini-icon-btn"
+                        title="เปลี่ยนชื่อโน้ต"
+                        aria-label={`เปลี่ยนชื่อ ${note.name}`}
+                        onClick={() => {
+                          const raw = window.prompt('เปลี่ยนชื่อโน้ต:', note.name);
+                          const next = raw?.trim();
+                          if (next && next !== note.name) {
+                            onRenameNote(note, next);
+                          }
+                        }}
+                      >
+                        <Pencil size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        className="note-mini-icon-btn"
+                        title="ปิดงานพร้อมระบุเหตุผล (เก็บประวัติ)"
+                        onClick={() =>
+                          onRequestClose({
+                            itemType: 'note',
+                            scope: note.scope || (note.projectSlug === '_general' ? 'general' : `project:${note.projectSlug}`),
+                            title: note.name,
+                            idOrPath: note.path,
+                            snapshot: { title: note.name, path: note.path }
+                          })
+                        }
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        className="note-mini-icon-btn danger"
+                        title="ลบทันที (ไม่ถามเหตุผล)"
+                        onClick={() => onQuickDeleteNote(note)}
+                      >
+                        <X size={12} />
+                      </button>
+                    </div>
                   </div>
                   <div className="note-card-meta">
                     <span>{note.projectSlug === '_general' ? 'ทั่วไป' : note.projectSlug}</span>
@@ -186,7 +237,7 @@ export function NotesListCard({
                     <button
                       type="button"
                       className="note-mini-icon-btn"
-                      title="ลบทิ้ง"
+                      title="ปิดงานพร้อมระบุเหตุผล (เก็บประวัติ)"
                       onClick={() =>
                         onRequestClose({
                           itemType: 'scratch',
@@ -198,6 +249,14 @@ export function NotesListCard({
                       }
                     >
                       <Trash2 size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      className="note-mini-icon-btn danger"
+                      title="ลบทันที (ไม่ถามเหตุผล)"
+                      onClick={() => onQuickDeleteScratch(sc)}
+                    >
+                      <X size={12} />
                     </button>
                   </div>
                 </div>

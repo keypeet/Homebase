@@ -8,10 +8,13 @@ import {
   FolderPlus,
   Layers,
   Moon,
+  Pencil,
   Search,
   Settings,
   Sun
 } from 'lucide-react';
+import { flushNoteWrites } from '../lib/noteService';
+import { useDocStore } from '../store/docStore';
 import { useNotesStore } from '../store/notesStore';
 import { useSettingsStore } from '../store/settingsStore';
 import type { AppSection, ThemeMode } from '../types';
@@ -30,8 +33,15 @@ function themeLabel(theme: ThemeMode): string {
 }
 
 export function ProjectRail({ section, onSelectSection, onOpenSearch, onNotice }: ProjectRailProps) {
-  const { projects, generalNotes, activeScope, setActiveScope, addProject, toggleProjectHidden } =
-    useNotesStore();
+  const {
+    projects,
+    generalNotes,
+    activeScope,
+    setActiveScope,
+    addProject,
+    editProject,
+    toggleProjectHidden
+  } = useNotesStore();
   const { theme, setTheme } = useSettingsStore();
   const [hiddenOpen, setHiddenOpen] = useState(false);
 
@@ -66,6 +76,24 @@ export function ProjectRail({ section, onSelectSection, onOpenSearch, onNotice }
     });
   };
 
+  const handleRenameProject = async (slug: string, currentName: string) => {
+    const raw = window.prompt('เปลี่ยนชื่อโปรเจค:', currentName);
+    const nextName = raw?.trim();
+    if (!nextName || nextName === currentName) return;
+    try {
+      await flushNoteWrites();
+      const updated = await editProject(slug, { name: nextName });
+      if (!updated) {
+        onNotice('เปลี่ยนชื่อโปรเจคไม่สำเร็จ (อาจมีชื่อซ้ำ)');
+        return;
+      }
+      useDocStore.getState().syncProjectSlug(slug, updated.slug);
+      onNotice(`เปลี่ยนชื่อโปรเจคเป็น "${updated.name}" แล้ว`);
+    } catch {
+      onNotice('เปลี่ยนชื่อโปรเจคไม่สำเร็จ (อาจมีชื่อซ้ำ)');
+    }
+  };
+
   const cycleTheme = () => {
     const next: ThemeMode = theme === 'system' ? 'light' : theme === 'light' ? 'dark' : 'system';
     setTheme(next);
@@ -74,8 +102,8 @@ export function ProjectRail({ section, onSelectSection, onOpenSearch, onNotice }
   return (
     <aside className="project-rail" aria-label="ขอบเขตและโปรเจค">
       <div className="rail-brand">
-        <span className="rail-brand-mark">P</span>
-        <span className="rail-brand-title">PlainMark</span>
+        <span className="rail-brand-mark">H</span>
+        <span className="rail-brand-title">Homebase</span>
       </div>
 
       <button
@@ -110,6 +138,15 @@ export function ProjectRail({ section, onSelectSection, onOpenSearch, onNotice }
                   <span className="rail-nav-label">{project.name}</span>
                 </span>
                 <span className="rail-count">{project.notes.length}</span>
+              </button>
+              <button
+                type="button"
+                className="rail-hide-btn"
+                title={`เปลี่ยนชื่อ ${project.name}`}
+                aria-label={`เปลี่ยนชื่อ ${project.name}`}
+                onClick={() => void handleRenameProject(project.slug, project.name)}
+              >
+                <Pencil size={13} />
               </button>
               <button
                 type="button"

@@ -62,6 +62,8 @@ export default function App() {
   const [closedHistoryOpen, setClosedHistoryOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [boardRefreshKey, setBoardRefreshKey] = useState(0);
+  const [railCollapsed, setRailCollapsed] = useState(false);
+  const [listCollapsed, setListCollapsed] = useState(false);
 
   const {
     activeTabId,
@@ -277,17 +279,93 @@ export default function App() {
 
   useAppShortcuts(shortcutHandlers);
 
-  // Also bind Ctrl+K for Quick Search
+  // Also bind Ctrl+K for Quick Search and Ctrl+\ to toggle project rail
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setSearchOpen(true);
+      } else if ((e.ctrlKey || e.metaKey) && e.key === '\\') {
+        e.preventDefault();
+        setRailCollapsed((v) => !v);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
+
+  // Sync left sidebar scope to match the currently selected note tab (unless viewing "all")
+  useEffect(() => {
+    const activeTab = useDocStore.getState().tabs.find((t) => t.id === activeTabId);
+    if (!activeTab?.notePath || activeTab.scratchId) return;
+    const normalizedPath = activeTab.notePath.replace(/\\/g, '/');
+    let targetScope: string | null = null;
+    if (
+      normalizedPath.startsWith('general/') ||
+      activeTab.projectSlug === 'general' ||
+      activeTab.projectSlug === '_general'
+    ) {
+      targetScope = 'general';
+    } else if (activeTab.projectSlug) {
+      targetScope = `project:${activeTab.projectSlug}`;
+    }
+    if (!targetScope) return;
+    const currentScope = useNotesStore.getState().activeScope;
+    if (currentScope !== 'all' && currentScope !== targetScope) {
+      useNotesStore.getState().setActiveScope(targetScope);
+    }
+  }, [activeTabId]);
+
+  const handleQuickDeleteNote = useCallback(
+    async (note: NoteMeta) => {
+      try {
+        await flushNoteWrites();
+        await useNotesStore.getState().removeNote(note.path);
+        closeNotePath(note.path);
+        showNotice('ลบโน้ตแล้ว');
+      } catch (error) {
+        console.error('PlainMark: quick delete note failed', error);
+        showNotice('ลบโน้ตไม่สำเร็จ');
+      }
+    },
+    [closeNotePath, showNotice]
+  );
+
+  const handleQuickDeleteScratch = useCallback(
+    async (sc: ScratchMeta) => {
+      try {
+        await useNotesStore.getState().removeScratch(sc.id);
+        const openTab = useDocStore.getState().tabs.find((t) => t.scratchId === sc.id);
+        if (openTab) {
+          closeTab(openTab.id);
+        }
+        showNotice('ลบกระดาษร่างแล้ว');
+      } catch (error) {
+        console.error('PlainMark: quick delete scratch failed', error);
+        showNotice('ลบกระดาษร่างไม่สำเร็จ');
+      }
+    },
+    [closeTab, showNotice]
+  );
+
+  const handleRenameNote = useCallback(
+    async (note: NoteMeta, nextTitle: string) => {
+      try {
+        await flushNoteWrites();
+        const renamed = await useNotesStore.getState().renameNoteAt(note.path, nextTitle);
+        if (renamed) {
+          useDocStore.getState().syncNoteMeta(note.path, renamed);
+          showNotice(`เปลี่ยนชื่อเป็น "${renamed.name}" แล้ว`);
+        } else {
+          showNotice('เปลี่ยนชื่อโน้ตไม่สำเร็จ');
+        }
+      } catch (error) {
+        console.error('PlainMark: rename note failed', error);
+        showNotice('เปลี่ยนชื่อโน้ตไม่สำเร็จ');
+      }
+    },
+    [showNotice]
+  );
 
   // Auto-rename brand-new "new note" from its first line safely
   useEffect(() => {
@@ -371,7 +449,7 @@ export default function App() {
   };
 
   return (
-    <div className="v5-shell">
+    <div className={`v5-shell ${railCollapsed ? 'rail-collapsed' : ''}`}>
       <ProjectRail
         section={section}
         onSelectSection={setSection}
@@ -383,17 +461,24 @@ export default function App() {
         <TopNavBar
           section={section}
           onSelectSection={setSection}
-          onNewNote={() => void createNoteInActiveScope()}
-          onNewScratch={() => void createPersistedScratch()}
+          railCollapsed={railCollapsed}
+          onToggleRail={() => setRailCollapsed((v) => !v)}
+          listCollapsed={listCollapsed}
+          onToggleList={() => setListCollapsed((v) => !v)}
           onOpenClosedHistory={() => setClosedHistoryOpen(true)}
           onOpenAssistant={() => setAssistantOpen((v) => !v)}
         />
 
         {section === 'notes' ? (
-          <div className="notes-workspace-shell">
+          <div className={`notes-workspace-shell ${listCollapsed ? 'list-collapsed' : ''}`}>
             <NotesListCard
               onOpenNote={(note) => void openNote(note)}
               onOpenScratch={(sc) => void openScratch(sc)}
+              onNewNote={() => void createNoteInActiveScope()}
+              onNewScratch={() => void createPersistedScratch()}
+              onQuickDeleteNote={(note) => void handleQuickDeleteNote(note)}
+              onQuickDeleteScratch={(sc) => void handleQuickDeleteScratch(sc)}
+              onRenameNote={(note, nextTitle) => void handleRenameNote(note, nextTitle)}
               onRequestClose={setCloseTarget}
               onNotice={showNotice}
             />

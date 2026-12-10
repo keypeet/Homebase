@@ -562,6 +562,15 @@ def create_app(data_root: Path | None = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.post("/api/meetings/{meeting_id}/dismiss")
+    def dismiss_inbox_meeting(meeting_id: str) -> dict:
+        try:
+            return storage.dismiss_inbox_meeting(meeting_id)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="Meeting not found") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @app.get("/api/meetings/{meeting_id}")
     def get_meeting(meeting_id: str) -> dict:
         try:

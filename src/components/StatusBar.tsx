@@ -34,7 +34,7 @@ export function StatusBar({ onClickGoToLine }: StatusBarProps) {
         Ln {cursor.line}, Col {cursor.column}
       </button>
 
-      <span>
+      <span className="status-secondary">
         {countWords(content)} words · {content.length} chars
       </span>
 
@@ -63,14 +63,14 @@ export function StatusBar({ onClickGoToLine }: StatusBarProps) {
 
       <button
         type="button"
-        className="status-btn"
+        className="status-btn status-meta"
         title="คลิกเพื่อสลับตัวขึ้นบรรทัด LF / CRLF"
         onClick={() => setLineEnding(lineEnding === 'LF' ? 'CRLF' : 'LF')}
       >
         {lineEnding === 'LF' ? 'Unix (LF)' : 'Windows (CRLF)'}
       </button>
 
-      <span>UTF-8</span>
+      <span className="status-meta">UTF-8</span>
     </footer>
   );
 }

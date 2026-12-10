@@ -115,3 +115,55 @@ def test_watch_scan_ingests_dedups_quarantines_and_requires_user_confirm(
     assert client.post(
         f"/api/meetings/{mid}/confirm", json={"targetScope": "general"}
     ).status_code == 400
+
+
+def test_dismiss_inbox_meeting_restores_video_and_prevents_reingest(
+    tmp_path: Path, monkeypatch
+) -> None:
+    data_root = tmp_path / "PlainMarkData"
+    media = tmp_path / "Videos"
+    media.mkdir(parents=True)
+
+    client = TestClient(create_app(data_root=data_root))
+    client.put("/api/settings", json={"meetingsWatch": {"watchPath": str(media)}})
+    monkeypatch.setattr(
+        watcher,
+        "_probe_video",
+        lambda p: (False, "File is empty (0 bytes)") if p.stat().st_size == 0 else (True, ""),
+    )
+
+    unrelated = _make_recording(media / "game-clip.mp4", b"non-meeting-clip", age_sec=60)
+    _make_recording(media / "bad-clip.mp4", b"", age_sec=60)
+    scan_res = client.post("/api/meetings/watch/scan").json()
+    assert len(scan_res["ingested"]) == 1
+    assert len(scan_res["broken"]) == 1
+    assert not unrelated.exists()
+
+    mid = scan_res["ingested"][0]["id"]
+    bid = scan_res["broken"][0]["id"]
+
+    dismiss = client.post(f"/api/meetings/{mid}/dismiss")
+    assert dismiss.status_code == 200
+    assert dismiss.json()["dismissed"] is True
+    assert unrelated.is_file()
+    assert unrelated.read_bytes() == b"non-meeting-clip"
+
+    ledger = json.loads(
+        (data_root / "general" / "meetings" / "inbox" / "ledger.json").read_text(encoding="utf-8")
+    )
+    assert any(
+        entry.get("status") == "ignored" and entry.get("id") == mid
+        for entry in ledger.values()
+    )
+
+    # Dismissing the broken item also clears it
+    assert client.post(f"/api/meetings/{bid}/dismiss").status_code == 200
+
+    listing = client.get("/api/meetings", params={"scope": "general"}).json()
+    assert listing["inboxItems"] == []
+    assert listing["brokenItems"] == []
+
+    # Re-scanning skips the restored unrelated video and broken clip
+    rescan = client.post("/api/meetings/watch/scan").json()
+    assert rescan["ingested"] == []
+    assert rescan["skipped"] >= 1

@@ -1414,6 +1414,65 @@ class WorkspaceStorage:
                 _atomic_write_json(target_mdir / "meeting.json", meta)
             return {"meeting": self.get_meeting(final_id), "confirmedBy": "user"}
 
+    def dismiss_inbox_meeting(self, meeting_id: str) -> dict:
+        with self._op_lock:
+            _, mdir = self._find_meeting_dir(meeting_id)
+            inbox_root = (self.general_root / MEETINGS_SUBDIR / "inbox").resolve()
+            broken_root = (self.general_root / MEETINGS_SUBDIR / "broken").resolve()
+            parent_dir = mdir.resolve().parent
+            if parent_dir not in (inbox_root, broken_root):
+                raise ValueError("Meeting is not in inbox or broken")
+
+            source_meta = _read_json(mdir / "source.json", {})
+            if not isinstance(source_meta, dict):
+                source_meta = {}
+            source_path_raw = str(source_meta.get("sourcePath") or "").strip()
+            sha256 = str(source_meta.get("sha256") or "").strip()
+
+            recording = next(
+                (p for p in sorted(mdir.iterdir()) if p.is_file() and p.stem == "recording"),
+                None,
+            )
+            if not sha256 and recording is not None:
+                sha256 = watcher._sha256(recording)
+
+            restored_path: str | None = None
+            if recording is not None and source_path_raw:
+                dest = Path(source_path_raw).expanduser()
+                if dest.parent.is_dir():
+                    target = dest
+                    if target.exists():
+                        idx = 1
+                        while True:
+                            suffix = "-restored" if idx == 1 else f"-restored-{idx}"
+                            cand = dest.with_name(f"{dest.stem}{suffix}{dest.suffix}")
+                            if not cand.exists():
+                                target = cand
+                                break
+                            idx += 1
+                    shutil.move(str(recording), str(target))
+                    restored_path = str(target)
+
+            if sha256:
+                ledger_path = inbox_root / watcher.LEDGER_FILE
+                ledger = _read_json(ledger_path, {})
+                if not isinstance(ledger, dict):
+                    ledger = {}
+                ledger[sha256] = {
+                    "id": meeting_id,
+                    "sourcePath": source_path_raw,
+                    "status": "ignored",
+                    "ignoredAt": _now_ms(),
+                }
+                _atomic_write_json(ledger_path, ledger)
+
+            shutil.rmtree(mdir)
+            return {
+                "dismissed": True,
+                "id": meeting_id,
+                "restoredPath": restored_path,
+            }
+
     def list_media_files(self) -> dict:
         root = self.media_root()
         items: list[dict] = []
