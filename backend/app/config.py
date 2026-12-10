@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 
 DEFAULT_PORT = 4985
+DEFAULT_MODELS_ROOT = Path("C:/dev/models")
 
 
 def default_data_root() -> Path:
@@ -20,6 +21,11 @@ def _model_dir(env_var: str, name: str) -> Path:
     env_dir = os.environ.get(env_var, "").strip()
     if env_dir:
         return Path(env_dir).expanduser().resolve()
+    shared = os.environ.get("LOCAL_AI_MODELS", "").strip()
+    if shared:
+        return (Path(shared).expanduser() / name).resolve()
+    if DEFAULT_MODELS_ROOT.is_dir():
+        return (DEFAULT_MODELS_ROOT / name).resolve()
     base = os.environ.get("LOCALAPPDATA", "").strip()
     root = Path(base) / "PlainMark" if base else Path.home() / ".plainmark"
     return (root / "models" / name).resolve()

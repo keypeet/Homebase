@@ -137,7 +137,14 @@ def _atomic_write_bytes(target: Path, data: bytes) -> None:
             fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp, target)
+        for attempt in range(8):
+            try:
+                os.replace(tmp, target)
+                break
+            except PermissionError:
+                if attempt == 7:
+                    raise
+                time.sleep(0.01 * (attempt + 1))
     finally:
         if tmp.exists():
             try:

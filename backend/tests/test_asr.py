@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 from fastapi.testclient import TestClient
 
-from app import asr
+from app import asr, config
 from app.main import create_app
 
 FRAME_SEC = asr.VAD_WIN / asr.SR  # 32 ms
@@ -207,3 +207,16 @@ def test_visai_token_filtering_ctc_collapse_and_model_ready(tmp_path: Path) -> N
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"ok")
     assert asr.model_ready(tmp_path)
+
+
+def test_model_dir_uses_local_ai_models_and_allows_per_model_override(
+    tmp_path: Path, monkeypatch
+) -> None:
+    shared = tmp_path / "shared_models"
+    override = tmp_path / "custom_asr"
+    monkeypatch.setenv("LOCAL_AI_MODELS", str(shared))
+    monkeypatch.delenv("PLAINMARK_ASR_MODEL_DIR", raising=False)
+    assert config.asr_model_dir() == (shared / "visai-openspeech-offline").resolve()
+
+    monkeypatch.setenv("PLAINMARK_ASR_MODEL_DIR", str(override))
+    assert config.asr_model_dir() == override.resolve()
