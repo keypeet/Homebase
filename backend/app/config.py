@@ -47,8 +47,8 @@ def voiceprint_model_dir() -> Path:
 
 
 def asr_model_dir() -> Path:
-    """VISAI OpenSpeech ONNX + Silero VAD, kept outside the repo (`python -m app.asr`)."""
-    return _model_dir("PLAINMARK_ASR_MODEL_DIR", "visai-openspeech-offline")
+    """Pruksa v2.0 ONNX INT8 + Silero VAD, kept outside the repo (`python -m app.asr`)."""
+    return _model_dir("PLAINMARK_ASR_MODEL_DIR", "pruksa-v2")
 
 
 def repo_root() -> Path:

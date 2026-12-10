@@ -1,8 +1,8 @@
-"""Speech to text for meeting recordings with VISAI OpenSpeech Normal (ONNX Runtime CPU).
+"""Speech to text for meeting recordings with Genius-Tree Pruksa v2.0 (ONNX Runtime CPU).
 
 Silero VAD cuts the audio at pauses into pieces of at most 28 s and each piece is transcribed
-with FastConformer + greedy attention decoder (Thai prompt, itn/pnc off). A piece caught in a
-decoder loop falls back to the encoder's CTC head, which never loops.
+with FastConformer-RNNT INT8 (80-mel with per-feature mean/std normalization). A piece caught in
+a decoder loop falls back to 1 symbol per frame to stop runaway repeats.
 
 Both models live outside the repo, in config.asr_model_dir(). Install them with:
 
@@ -15,7 +15,7 @@ Silero VAD (2 MB) is copied from DIR/silero-vad if present, otherwise downloaded
 from __future__ import annotations
 
 import argparse
-import json
+import functools
 import re
 import threading
 import time
@@ -25,21 +25,18 @@ from typing import Any
 
 from . import config, diarize, ocr
 
-MODEL_REPO = "VISAI-AI/visai-openspeech-offline-flash-preview"
-MODEL_REVISION = "4c049bb13b5a85accd25cfb3bef8c29aa7a926a8"
+MODEL_REPO = "geniustree/pruksa"
+MODEL_REVISION = "b993ee5f0a51200d845a1b746515d6d591285433"
 MODEL_FILES = {
-    "spec.json": "dbffe1b3eb828259fae4aa581bc51bb5b897a01f63eadbfc13a003c4f6c802f2",
-    "tokenizer.model": "09932f3fff6cd869cc91de5bfb4f76599bff373e22bc1d26fe334a21dba3775f",
-    "encoder5.fp32.onnx": "1968147fc2b1bb89e7d4e1cb6fed236a36dcccde36814104a5ec8277911fd514",
-    "cross_kv3.fp32.onnx": "2be9d200a3e34daefee02a29148dabb9ea10e6fd6745de46437e091c75b5492d",
-    "dec_prefill_argmax.fp32.onnx": (
-        "0420efd089d82154f7ee304c006d199d310b9d1dd3225d09f13ada5cf3d6773f"
+    "onnx_int8/encoder_int8.onnx": (
+        "7efe8858320501f5e10302bc668a864757cbbbefee042911b9530112b3cea0ba"
     ),
-    "dec_lean_argmax.fp32.onnx": (
-        "542b4344a4188ccee95c28aeefd9d387295eeede4bcad4382eb52173664b1df3"
+    "onnx_int8/decoder_joint_int8.onnx": (
+        "e630465b493d3d8f450b46216bacc35e6ac09e5e557d9aa2547af85244d53599"
     ),
+    "onnx_int8/tokens.txt": "4db0575d9abb9b053b4c1c4211865968e90c694fa4dfd9c21f0626d55b1dc94d",
 }
-MODEL_NAME = "visai-openspeech-offline-normal"
+MODEL_NAME = "pruksa-v2-offline-int8"
 VAD_REPO = "onnx-community/silero-vad"
 VAD_REVISION = "e71cae966052b992a7eca6b17738916ce0eca4ec"
 VAD_FILES = {"onnx/model.onnx": "a4a068cd6cf1ea8355b84327595838ca748ec29a25bc91fc82e6c299ccdc5808"}
@@ -51,25 +48,26 @@ VAD_THRESHOLD = 0.5
 MIN_SILENCE_SEC = 0.7
 MAX_PIECE_SEC = 28.0
 MIN_SPEECH_SEC = 0.3
+MIN_AUDIO_SEC = 0.5
 PAD_SEC = 0.2
-MAX_NEW_TOKENS = 448
+N_FFT, WIN_LEN, HOP_LEN, N_MELS = 512, 400, 160, 80
 LOOP_RE = re.compile(r"(.{1,8}?)\1{4,}")  # a 1-8 character unit repeated 5+ times
 
 
 class AsrUnavailable(RuntimeError):
-    """The model files, onnxruntime, or sentencepiece are not installed."""
+    """The model files or onnxruntime are not installed."""
 
 
 _engine_lock = threading.Lock()
-_engine: _VisaiEngine | None = None
+_engine: _PruksaEngine | None = None
 _run_lock = threading.Lock()
 _running: dict[str, tuple[int, int]] = {}  # meeting id -> (pieces done, pieces total)
 
 
 def model_ready(model_dir: Path | None = None) -> bool:
     root = model_dir or config.asr_model_dir()
-    visai = all((root / name).is_file() for name in MODEL_FILES)
-    return visai and all((root / VAD_SUBDIR / name).is_file() for name in VAD_FILES)
+    asr_ok = all((root / name).is_file() for name in MODEL_FILES)
+    return asr_ok and all((root / VAD_SUBDIR / name).is_file() for name in VAD_FILES)
 
 
 def install(target: Path, source: Path | None = None) -> list[str]:
@@ -146,24 +144,59 @@ def speech_pieces(probs: Any, n_samples: int) -> list[tuple[int, int]]:
     return pieces
 
 
-# ---------- VISAI OpenSpeech ----------
+# ---------- Pruksa v2.0 ----------
 
 
-def _filter_token_ids(ids: Any, text0: int) -> list[int]:
-    """Keep byte-fallback (256..511) and text pieces (>= text0), dropping specials/timestamps."""
-    return [int(i) for i in ids if int(i) >= 256 and not (512 <= int(i) < text0)]
+@functools.lru_cache(maxsize=1)
+def _mel_filters(n_fft: int = N_FFT, n_mels: int = N_MELS, fmax: float = 8000.0) -> Any:
+    """Slaney mel filterbank matching NeMo's 80-dim log-mel preprocessor."""
+    import numpy as np
+
+    def hz_to_mel(f: Any) -> Any:
+        f = np.asanyarray(f, dtype=np.float64)
+        lin = f / (200.0 / 3)
+        log = 15.0 + np.log(np.maximum(f, 1e-10) / 1000.0) / (np.log(6.4) / 27.0)
+        return np.where(f >= 1000.0, log, lin)
+
+    def mel_to_hz(m: Any) -> Any:
+        m = np.asanyarray(m, dtype=np.float64)
+        lin = (200.0 / 3) * m
+        log = 1000.0 * np.exp((np.log(6.4) / 27.0) * (m - 15.0))
+        return np.where(m >= 15.0, log, lin)
+
+    fft_freqs = np.linspace(0, SR / 2, n_fft // 2 + 1)
+    mel_pts = mel_to_hz(np.linspace(hz_to_mel(0.0), hz_to_mel(fmax), n_mels + 2))
+    fdiff = np.diff(mel_pts)
+    ramps = mel_pts[:, None] - fft_freqs[None, :]
+    weights = np.zeros((n_mels, len(fft_freqs)), dtype=np.float64)
+    for i in range(n_mels):
+        weights[i] = np.maximum(0, np.minimum(-ramps[i] / fdiff[i], ramps[i + 2] / fdiff[i + 1]))
+    weights *= (2.0 / (mel_pts[2 : n_mels + 2] - mel_pts[:n_mels]))[:, None]
+    return weights.astype(np.float32)
 
 
-def _ctc_collapse(ids: Any, blank: int = 0) -> list[int]:
-    """Collapse consecutive duplicate CTC ids and remove blanks."""
-    out: list[int] = []
-    prev = blank
-    for raw in ids:
-        idx = int(raw)
-        if idx != blank and idx != prev:
-            out.append(idx)
-        prev = idx
-    return out
+def _log_mel(audio: Any) -> Any:
+    """Compute normalized 80-dim log-mel features [80, T] for Pruksa v2.0 offline."""
+    import numpy as np
+
+    arr = np.asarray(audio, dtype=np.float32)
+    x = np.concatenate([arr[:1], arr[1:] - 0.97 * arr[:-1]]).astype(np.float32)
+    x = np.pad(x, N_FFT // 2)
+    win = np.hanning(WIN_LEN).astype(np.float32)
+    left = (N_FFT - WIN_LEN) // 2
+    win = np.pad(win, (left, N_FFT - WIN_LEN - left))
+    frames = 1 + (len(x) - N_FFT) // HOP_LEN
+    idx = np.arange(N_FFT)[None, :] + HOP_LEN * np.arange(frames)[:, None]
+    spec = np.abs(np.fft.rfft(x[idx] * win, axis=1)) ** 2
+    mel = np.log(_mel_filters() @ spec.T + 2.0**-24).astype(np.float32)
+    mean = mel.mean(axis=1, keepdims=True)
+    std = mel.std(axis=1, ddof=1 if mel.shape[1] > 1 else 0, keepdims=True) + 1e-5
+    return ((mel - mean) / std).astype(np.float32)
+
+
+def _decode_tokens(tokens: list[str], ids: list[int]) -> str:
+    """Join SentencePiece tokens and replace word-boundary markers with spaces."""
+    return "".join(tokens[idx] for idx in ids).replace("\u2581", " ").strip()
 
 
 def _ort_session(ort: Any, path: Path) -> Any:
@@ -176,98 +209,64 @@ def _ort_session(ort: Any, path: Path) -> Any:
     return ort.InferenceSession(str(path), sess_options=so, providers=["CPUExecutionProvider"])
 
 
-class _VisaiEngine:
-    """Self-contained ONNX Runtime CPU runner for VISAI OpenSpeech Normal."""
+class _PruksaEngine:
+    """Self-contained ONNX Runtime CPU runner for Genius-Tree Pruksa v2.0 (Offline INT8)."""
 
-    def __init__(self, root: Path, ort: Any, spm: Any) -> None:
-        spec = json.loads((root / "spec.json").read_text(encoding="utf-8"))
-        dec = spec["decoder"]
-        vocab = spec["vocab"]
-        ids = vocab["ids"]
-
-        self.n_layers = int(dec["n_layers"])
-        self.max_prompt_pos = int(dec["max_prompt_pos"])
-        self.max_text_pos = int(dec["max_text_pos"])
-        self.max_new = min(MAX_NEW_TOKENS, self.max_text_pos)
-        self.text0 = int(vocab["text0"])
-        self.blank = int(vocab["blank"])
-        self.eot = int(vocab["eot"])
-        self.prompt = [
-            int(ids[tok])
-            for tok in (
-                "<|sot|>",
-                "<|th|>",
-                "<|transcribe|>",
-                "<|noitn|>",
-                "<|nopnc|>",
-                "<|notimestamps|>",
-                "<|nospeakerchange|>",
-            )
+    def __init__(self, root: Path, ort: Any) -> None:
+        tok_path = root / "onnx_int8" / "tokens.txt"
+        self.tokens = [
+            line.rsplit(" ", 1)[0]
+            for line in tok_path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
         ]
+        self.blank = len(self.tokens) - 1
+        if self.blank < 0 or self.tokens[self.blank] != "<blk>":
+            raise AsrUnavailable(f"Invalid Pruksa tokens.txt in {tok_path}")
 
-        self.sp = spm.SentencePieceProcessor(model_file=str(root / vocab["tokenizer"]))
-        self.enc = _ort_session(ort, root / "encoder5.fp32.onnx")
-        self.cross = _ort_session(ort, root / "cross_kv3.fp32.onnx")
-        self.prefill = _ort_session(ort, root / "dec_prefill_argmax.fp32.onnx")
-        self.step = _ort_session(ort, root / "dec_lean_argmax.fp32.onnx")
+        self.enc = _ort_session(ort, root / "onnx_int8" / "encoder_int8.onnx")
+        self.dec = _ort_session(ort, root / "onnx_int8" / "decoder_joint_int8.onnx")
 
-        self._cross_names = [o.name for o in self.cross.get_outputs()]
-        self._prefill_names = [o.name for o in self.prefill.get_outputs()]
-        self._step_names = [o.name for o in self.step.get_outputs()]
-
-    def _decode(self, ids: Any) -> str:
-        return str(self.sp.decode(_filter_token_ids(ids, self.text0)))
-
-    def generate(self, piece: Any, ctc_fallback: bool = False) -> str:
+    def generate(self, piece: Any, conservative: bool = False) -> str:
         import numpy as np
 
-        audio = np.asarray(piece, np.float32)[None, :]
-        audio_lens = np.array([audio.shape[1]], np.int64)
-        enc, enc_lens, ctc = self.enc.run(None, {"audio": audio, "audio_lens": audio_lens})
-        if ctc_fallback:
-            return self._decode(_ctc_collapse(ctc[0, : int(enc_lens[0])], self.blank))
+        arr = np.asarray(piece, np.float32)
+        min_samples = int(MIN_AUDIO_SEC * SR)
+        if arr.size < min_samples:
+            arr = np.pad(arr, (0, min_samples - arr.size), mode="constant")
 
-        cross_outs = self.cross.run(None, {"enc": enc, "enc_lens": enc_lens})
-        cross_map = dict(zip(self._cross_names, cross_outs, strict=True))
+        feats = _log_mel(arr)[None]
+        enc_out, enc_lens = self.enc.run(
+            None, {"audio_signal": feats, "length": np.array([feats.shape[2]], np.int64)}
+        )
 
-        prompt_arr = np.array([self.prompt], np.int64)
-        prefill_outs = self.prefill.run(None, {"tokens": prompt_arr, **cross_map})
-        prefill_map = dict(zip(self._prefill_names, prefill_outs, strict=True))
-
-        next_id = int(prefill_map["next_ids"][0])
-        past = {
-            f"past_{kv}{layer}": prefill_map[f"present_{kv}{layer}"]
-            for kv in ("k", "v")
-            for layer in range(self.n_layers)
-        }
-
-        tokens: list[int] = []
-        for step_idx in range(self.max_new):
-            tokens.append(next_id)
-            if next_id == self.eot or len(tokens) >= self.max_new:
-                break
-            pos = min(
-                self.max_prompt_pos + step_idx,
-                self.max_prompt_pos + self.max_text_pos - 1,
-            )
-            feed = {
-                "tokens": np.array([[next_id]], np.int64),
-                "pos": np.array([pos], np.int64),
-                **cross_map,
-                **past,
-            }
-            outs = self.step.run(None, feed)
-            out_map = dict(zip(self._step_names, outs, strict=True))
-            next_id = int(out_map["next_ids"][0])
-            past = {
-                f"past_{kv}{layer}": out_map[f"present_{kv}{layer}"]
-                for kv in ("k", "v")
-                for layer in range(self.n_layers)
-            }
-        return self._decode(tokens)
+        h = np.zeros((2, 1, 640), np.float32)
+        c = np.zeros((2, 1, 640), np.float32)
+        last = self.blank
+        out: list[int] = []
+        max_symbols = 1 if conservative else 5
+        for t in range(int(enc_lens[0])):
+            enc_t = enc_out[:, :, t : t + 1]
+            for _ in range(max_symbols):
+                res = self.dec.run(
+                    None,
+                    {
+                        "encoder_outputs": enc_t,
+                        "targets": np.array([[last]], np.int32),
+                        "target_length": np.array([1], np.int32),
+                        "input_states_1": h,
+                        "input_states_2": c,
+                    },
+                )
+                k = int(np.argmax(res[0].reshape(-1)))
+                if k == self.blank:
+                    break
+                out.append(k)
+                last = k
+                h, c = res[2], res[3]
+        return _decode_tokens(self.tokens, out)
 
 
-def _load_engine() -> _VisaiEngine:
+def _load_engine() -> _PruksaEngine:
     global _engine
     with _engine_lock:
         if _engine is None:
@@ -276,10 +275,9 @@ def _load_engine() -> _VisaiEngine:
                 raise AsrUnavailable(f"ASR model not installed in {root}")
             try:
                 import onnxruntime as ort
-                import sentencepiece as spm
             except ImportError as exc:
-                raise AsrUnavailable("onnxruntime or sentencepiece is not installed") from exc
-            _engine = _VisaiEngine(root, ort, spm)
+                raise AsrUnavailable("onnxruntime is not installed") from exc
+            _engine = _PruksaEngine(root, ort)
         return _engine
 
 
@@ -297,7 +295,7 @@ def transcribe(
 ) -> list[dict]:
     """One transcript segment per speech piece that produced text.
 
-    `generate(piece, retry)` decodes a piece; retry=True falls back to CTC when a loop is detected.
+    `generate(piece, retry)` decodes a piece; retry=True caps symbols/frame when a loop is detected.
     """
     segments: list[dict] = []
     for i, (s, e) in enumerate(pieces):
@@ -378,7 +376,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(prog="python -m app.asr")
     sub = ap.add_subparsers(dest="cmd", required=True)
     inst = sub.add_parser(
-        "install", help="install the pinned VISAI OpenSpeech and Silero VAD models"
+        "install", help="install the pinned Pruksa v2.0 and Silero VAD models"
     )
     inst.add_argument("--from", dest="source", type=Path, default=None)
     sub.add_parser("status", help="show where the models are and whether they are ready")

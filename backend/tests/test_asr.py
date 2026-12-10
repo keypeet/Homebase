@@ -187,14 +187,13 @@ def test_a_run_cut_off_by_a_restart_shows_as_failed(tmp_path: Path) -> None:
     assert state["status"] == "failed" and "Interrupted" in state["error"]
 
 
-def test_visai_token_filtering_ctc_collapse_and_model_ready(tmp_path: Path) -> None:
-    assert asr._ctc_collapse([0, 0, 900, 900, 0, 901, 901, 900, 0], blank=0) == [900, 901, 900]
-    assert asr._filter_token_ids([1, 2, 18, 256, 511, 512, 887, 888, 1200, 3], text0=888) == [
-        256,
-        511,
-        888,
-        1200,
-    ]
+def test_pruksa_log_mel_decode_and_model_ready(tmp_path: Path) -> None:
+    audio = np.sin(np.linspace(0, 40 * np.pi, asr.SR, dtype=np.float32))
+    feats = asr._log_mel(audio)
+    assert feats.shape == (asr.N_MELS, 101)
+    assert np.allclose(feats.mean(axis=1), 0.0, atol=1e-4)
+    assert np.allclose(feats.std(axis=1, ddof=1), 1.0, atol=1e-3)
+    assert asr._decode_tokens(["<unk>", "\u2581สวัสดี", "ครับ"], [1, 2]) == "สวัสดีครับ"
 
     assert not asr.model_ready(tmp_path)
     for name in asr.MODEL_FILES:
@@ -216,7 +215,7 @@ def test_model_dir_uses_local_ai_models_and_allows_per_model_override(
     override = tmp_path / "custom_asr"
     monkeypatch.setenv("LOCAL_AI_MODELS", str(shared))
     monkeypatch.delenv("PLAINMARK_ASR_MODEL_DIR", raising=False)
-    assert config.asr_model_dir() == (shared / "visai-openspeech-offline").resolve()
+    assert config.asr_model_dir() == (shared / "pruksa-v2").resolve()
 
     monkeypatch.setenv("PLAINMARK_ASR_MODEL_DIR", str(override))
     assert config.asr_model_dir() == override.resolve()

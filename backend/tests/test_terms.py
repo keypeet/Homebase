@@ -41,6 +41,11 @@ def test_fix_line_respects_glossary_aliases_and_thai_context_rules() -> None:
     assert thai == "เตรียมพร้อมกันแล้วหลังคลอดลูกที่น่าอายมาก"
     assert thai_edits == []
 
+    # "แก้พร้อมกับ" is ordinary Thai ("fix together with"), must not become "แก้ prompt กับ"
+    with_thai, with_edits = terms.fix_line("ก็คือแก้พร้อมกับ Code Book", glossary)
+    assert with_thai == "ก็คือแก้พร้อมกับ Code Book"
+    assert with_edits == []
+
 
 def test_fix_segments_preserves_original_asr_text_across_repeated_runs() -> None:
     segments = [
