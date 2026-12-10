@@ -13,16 +13,16 @@ from app.main import create_app
 
 
 def make_client(tmp_path: Path) -> TestClient:
-    app = create_app(data_root=tmp_path / "PlainMarkData")
+    app = create_app(data_root=tmp_path / "HomebaseData")
     return TestClient(app)
 
 
 def test_wordseg_guard_glossary_and_fallback() -> None:
     # Pre-tokenizer guard preserves URLs and emails intact
-    text = "ส่งงานให้ alice.dev@plainmark.io ที่ https://docs.plainmark.local/v2/guide?tab=1 นะครับ"
+    text = "ส่งงานให้ alice.dev@homebase.io ที่ https://docs.homebase.local/v2/guide?tab=1 นะครับ"
     tokens = wordseg.tokenize_text(text)
-    assert "alice.dev@plainmark.io" in tokens
-    assert "https://docs.plainmark.local/v2/guide?tab=1" in tokens
+    assert "alice.dev@homebase.io" in tokens
+    assert "https://docs.homebase.local/v2/guide?tab=1" in tokens
 
     # Glossary user_words & batch_chars=0 consistency
     phrase = "ระบบไอโอทีและดิจิทัลทวิน"
@@ -44,7 +44,7 @@ def test_fts5_performance_budget_5000_notes(tmp_path: Path) -> None:
     for i in range(5000):
         if i == 1234:
             title = "แผนงานการเงินไตรมาส 4"
-            content = "สรุปงานและเงินสำหรับโปรเจคหลัก ติดต่อ finance@plainmark.dev หรือ https://plainmark.dev/q4"
+            content = "สรุปงานและเงินสำหรับโปรเจคหลัก ติดต่อ finance@homebase.dev หรือ https://homebase.dev/q4"
             t_seg = wordseg.segment_for_fts(title)
             c_seg = wordseg.segment_for_fts(content)
         else:
@@ -71,7 +71,7 @@ def test_fts5_performance_budget_5000_notes(tmp_path: Path) -> None:
     db.rebuild_index_from_disk(db_path, rows)
 
     with db.connect(db_path) as conn:
-        for q in ("งาน", "เงิน", "แผนงานการเงิน", "finance@plainmark.dev", "https://plainmark.dev/q4"):
+        for q in ("งาน", "เงิน", "แผนงานการเงิน", "finance@homebase.dev", "https://homebase.dev/q4"):
             t0 = time.perf_counter()
             hits = db.search_notes(conn, q, limit=30)
             elapsed_ms = (time.perf_counter() - t0) * 1000
@@ -83,7 +83,7 @@ def test_fts5_performance_budget_5000_notes(tmp_path: Path) -> None:
 
 
 def test_legacy_inbox_backup_to_scratch_and_rebuild_index(tmp_path: Path) -> None:
-    root = tmp_path / "PlainMarkData"
+    root = tmp_path / "HomebaseData"
     inbox_notes = root / "projects" / "Inbox" / "notes"
     inbox_notes.mkdir(parents=True, exist_ok=True)
     orig_file = inbox_notes / "legacy-idea.md"
@@ -108,7 +108,7 @@ def test_legacy_inbox_backup_to_scratch_and_rebuild_index(tmp_path: Path) -> Non
     assert len(scratch_files) == 1
 
     # Derived Index Guarantee: delete sqlite & rebuild from disk
-    db_file = root / "plainmark.sqlite"
+    db_file = root / "homebase.sqlite"
     assert db_file.is_file()
     db_file.unlink()
     rebuilt = client.post("/api/index/rebuild")
@@ -119,7 +119,7 @@ def test_legacy_inbox_backup_to_scratch_and_rebuild_index(tmp_path: Path) -> Non
 
 
 def test_nightly_backup_skips_sqlite_and_media_and_rotates(tmp_path: Path) -> None:
-    data_root = tmp_path / "PlainMarkData"
+    data_root = tmp_path / "HomebaseData"
     dest_root = tmp_path / "Backups"
     create_app(data_root=data_root)
 
@@ -144,7 +144,7 @@ def test_nightly_backup_skips_sqlite_and_media_and_rotates(tmp_path: Path) -> No
     assert len(daily_dirs) == 7
     latest = daily_dirs[-1]
     assert (latest / "general" / "notes" / "keep.md").is_file()
-    assert not (latest / "plainmark.sqlite").exists()
+    assert not (latest / "homebase.sqlite").exists()
     assert not (latest / "general" / "meetings" / "big.mp4").exists()
     assert not (latest / "general" / "meetings" / "raw.mkv").exists()
     assert not (latest / "general" / "meetings" / "audio.wav").exists()
@@ -166,7 +166,7 @@ def test_scopes_hidden_projects_move_and_scratches(tmp_path: Path) -> None:
     client = make_client(tmp_path)
 
     # Create normal project + hidden project
-    client.post("/api/projects", json={"name": "Alpha", "glossary": ["PlainMark"]})
+    client.post("/api/projects", json={"name": "Alpha", "glossary": ["Homebase"]})
     client.post("/api/projects", json={"name": "Secret", "hidden": True})
 
     # Create notes in general, Alpha, Secret
@@ -289,7 +289,7 @@ def test_board_closed_items_settings_and_smart_sync_provenance(tmp_path: Path) -
     assert "lms" in cli.json()["clis"]
 
     # Smart sync provenance + reserved inbox/broken ignored
-    root = tmp_path / "PlainMarkData"
+    root = tmp_path / "HomebaseData"
     (root / "general" / "meetings" / "inbox" / "pending-1").mkdir(parents=True, exist_ok=True)
     (root / "general" / "meetings" / "inbox" / "pending-1" / "meeting.json").write_text(
         '{"id": "pending-1", "title": "Unconfirmed"}', encoding="utf-8"

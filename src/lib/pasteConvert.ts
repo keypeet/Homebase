@@ -51,7 +51,7 @@ export function htmlToMarkdown(html: string): string {
   try {
     return getTurndown().turndown(html).trim();
   } catch (error) {
-    console.error('PlainMark: html to markdown failed', error);
+    console.error('Homebase: html to markdown failed', error);
     return '';
   }
 }

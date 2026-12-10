@@ -70,7 +70,7 @@ export function NotesSidebar({ onOpenNote, onCreateNote, onNotice, width, onResi
   const handleImportLegacy = async () => {
     if (importing) return;
     const ok = window.confirm(
-      `คัดลอกโน้ตเดิมจาก:\n${legacyPath}\nมาเป็นโปรเจคใน PlainMark v2?\n(ไฟล์ต้นฉบับเดิมจะไม่ถูกลบหรือแก้ไข)`
+      `คัดลอกโน้ตเดิมจาก:\n${legacyPath}\nมาเป็นโปรเจคใน Homebase?\n(ไฟล์ต้นฉบับเดิมจะไม่ถูกลบหรือแก้ไข)`
     );
     if (!ok) return;
     setImporting(true);
@@ -135,7 +135,7 @@ export function NotesSidebar({ onOpenNote, onCreateNote, onNotice, width, onResi
           <p className="notes-empty">
             เชื่อมต่อ backend ในเครื่องไม่ได้
             <br />
-            กรุณาเปิดผ่าน <code>PlainMark.cmd</code> หรือ <code>start-plainmark.ps1</code>
+            กรุณาเปิดผ่าน <code>Homebase.cmd</code> หรือ <code>start-homebase.ps1</code>
           </p>
         )}
 
@@ -179,7 +179,7 @@ export function NotesSidebar({ onOpenNote, onCreateNote, onNotice, width, onResi
         )}
         <div className="notes-root-info" title={`ที่เก็บข้อมูลหลัก:\n${dataRoot}`}>
           <FolderOpen size={13} />
-          <span className="notes-root-path">{dataRoot || 'PlainMarkData'}</span>
+          <span className="notes-root-path">{dataRoot || 'HomebaseData'}</span>
         </div>
       </div>
 

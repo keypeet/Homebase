@@ -25,9 +25,9 @@ describe('KnowledgeView (Phase 3)', () => {
       activeScope: 'all',
       projects: [
         {
-          slug: 'PlainMark',
-          name: 'PlainMark',
-          path: 'projects/PlainMark',
+          slug: 'Homebase',
+          name: 'Homebase',
+          path: 'projects/Homebase',
           createdAt: 100,
           repoPath: null,
           glossary: [],
@@ -81,7 +81,7 @@ describe('KnowledgeView (Phase 3)', () => {
           keyPoints: ['ไม่ต้องส่งข้อมูลออกนอกเครื่อง'],
           howToApply: 'ใช้กับระบบถอดเสียงและอ่านสไลด์',
           tags: ['openvino', 'local-ai'],
-          suggestedProject: 'PlainMark',
+          suggestedProject: 'Homebase',
           provenance: {
             provider: 'lms',
             model: 'qwen3-local',
@@ -140,7 +140,7 @@ describe('KnowledgeView (Phase 3)', () => {
     expect(screen.getByText('ใช้กับระบบถอดเสียงและอ่านสไลด์')).toBeTruthy();
     expect(screen.getByText('#openvino')).toBeTruthy();
     expect(screen.getByText(/สรุปโดย lms · qwen3-local/i)).toBeTruthy();
-    expect(screen.getByRole('button', { name: /แนะนำย้ายเข้า: PlainMark/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /แนะนำย้ายเข้า: Homebase/i })).toBeTruthy();
 
     // Generate daily digest
     fireEvent.click(screen.getByRole('button', { name: /สรุปรายวัน/i }));

@@ -188,7 +188,7 @@ class WorkspaceStorage:
         self.closed_log_file = self.root / "closed_log.json"
         self.cli_cache_file = self.root / "cli_models_cache.json"
         self.session_file = self.root / "session.json"
-        self.db_path = self.root / "plainmark.sqlite"
+        self.db_path = self.root / "homebase.sqlite"
         self._op_lock = threading.RLock()
         self._last_snapshot_ms: dict[str, int] = {}
         self.ensure_initialized()

@@ -106,7 +106,7 @@ export function NoteHistory() {
         await writeNoteQueued(notePath, restored);
         setOpen(false);
       } catch (error) {
-        console.error('PlainMark: restore snapshot failed', error);
+        console.error('Homebase: restore snapshot failed', error);
         window.alert('กู้คืนเวอร์ชันไม่สำเร็จ');
       }
     },

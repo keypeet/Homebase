@@ -47,7 +47,7 @@ def test_build_prompt_redacts_emails_and_names_when_requested() -> None:
 def test_summarize_api_enforces_privacy_gate_and_saves_provenance(
     tmp_path: Path, monkeypatch
 ) -> None:
-    client = TestClient(create_app(data_root=tmp_path / "PlainMarkData"))
+    client = TestClient(create_app(data_root=tmp_path / "HomebaseData"))
     meeting = client.post(
         "/api/meetings",
         json={
@@ -157,7 +157,7 @@ def test_discover_cli_models_includes_agy_and_two_opencode_models(
     )
     monkeypatch.setattr(summarize, "list_lmstudio_models", lambda: ["qwen3-8b"])
 
-    client = TestClient(create_app(data_root=tmp_path / "PlainMarkData"))
+    client = TestClient(create_app(data_root=tmp_path / "HomebaseData"))
     res = client.post("/api/cli/discover")
     assert res.status_code == 200
     clis = res.json()["clis"]

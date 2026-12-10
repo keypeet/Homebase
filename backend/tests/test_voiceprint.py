@@ -62,7 +62,7 @@ def test_embeddings_use_only_solo_speech(monkeypatch) -> None:
 
 
 def setup(tmp_path: Path, monkeypatch, embedding: list[float]) -> tuple[TestClient, Path]:
-    client = TestClient(create_app(data_root=tmp_path / "PlainMarkData"))
+    client = TestClient(create_app(data_root=tmp_path / "HomebaseData"))
     media = tmp_path / "Videos"
     media.mkdir()
     client.put("/api/settings", json={"meetingsWatch": {"watchPath": str(media)}})

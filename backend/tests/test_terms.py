@@ -78,7 +78,7 @@ def _wait_asr(client: TestClient, mid: str) -> dict:
 def test_asr_applies_b1_from_ocr_and_project_glossary_and_rerun_endpoint(
     tmp_path: Path, monkeypatch
 ) -> None:
-    client = TestClient(create_app(data_root=tmp_path / "PlainMarkData"))
+    client = TestClient(create_app(data_root=tmp_path / "HomebaseData"))
     media = tmp_path / "Videos"
     media.mkdir()
     client.put("/api/settings", json={"meetingsWatch": {"watchPath": str(media)}})

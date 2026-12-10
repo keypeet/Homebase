@@ -215,7 +215,7 @@ export function SettingsView({ onNotice }: SettingsViewProps) {
                   <HardDrive size={18} />
                   <strong>ที่เก็บและโน้ต</strong>
                   <span className="muted" style={{ fontSize: 12.5 }}>
-                    {dataRoot || 'PlainMarkData'} · สำรองข้อมูล &amp; ดัชนี
+                    {dataRoot || 'HomebaseData'} · สำรองข้อมูล &amp; ดัชนี
                   </span>
                 </button>
               </div>
@@ -685,7 +685,7 @@ export function SettingsView({ onNotice }: SettingsViewProps) {
             <h2>ที่เก็บข้อมูล, สำรองข้อมูล และดัชนีค้นหา</h2>
             <div className="settings-row">
               <span style={{ fontSize: 13.5 }}>โฟลเดอร์หลัก (Source of Truth):</span>
-              <code>{dataRoot || 'C:\\Users\\KeyPe\\PlainMarkData'}</code>
+              <code>{dataRoot || 'C:\\Users\\KeyPe\\HomebaseData'}</code>
             </div>
 
             <div className="v5-field">
@@ -695,7 +695,7 @@ export function SettingsView({ onNotice }: SettingsViewProps) {
                   id="backup-dest-input"
                   className="settings-input"
                   style={{ flex: 1 }}
-                  placeholder="เช่น D:\\Backups\\PlainMark"
+                  placeholder="เช่น D:\\Backups\\Homebase"
                   value={backupDest}
                   onChange={(e) => setBackupDest(e.target.value)}
                 />
@@ -731,7 +731,7 @@ export function SettingsView({ onNotice }: SettingsViewProps) {
 
             <div className="settings-row" style={{ paddingTop: 8, borderTop: '1px solid var(--rule)' }}>
               <div>
-                <strong>สร้างดัชนีค้นหาใหม่จากดิสก์ (<code>plainmark.sqlite</code>)</strong>
+                <strong>สร้างดัชนีค้นหาใหม่จากดิสก์ (<code>homebase.sqlite</code>)</strong>
                 <div className="muted" style={{ fontSize: 12.5 }}>
                   ลบและสร้าง SQLite FTS5 + WordSeg ใหม่ทั้งหมดจากไฟล์ .md บนดิสก์ 100%
                 </div>
@@ -843,7 +843,7 @@ export function SettingsView({ onNotice }: SettingsViewProps) {
             <div className="settings-card">
               <h3>Google Calendar &amp; Contacts (ตัวเลือกเสริม)</h3>
               <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-                ไม่บังคับต้องเชื่อมต่อเพื่อใช้งาน PlainMark — รายชื่อผู้ติดต่อในเครื่องด้านบนทำงานออฟไลน์ได้ทันที
+                ไม่บังคับต้องเชื่อมต่อเพื่อใช้งาน Homebase — รายชื่อผู้ติดต่อในเครื่องด้านบนทำงานออฟไลน์ได้ทันที
                 (หมายเหตุ: หากเปิดใช้ Google OAuth ในโหมด Testing, Refresh Token จะหมดอายุทุก 7 วัน)
               </p>
             </div>

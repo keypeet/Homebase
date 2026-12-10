@@ -36,7 +36,7 @@ def test_probe_video_flags_empty_files() -> None:
 def test_watch_scan_ingests_dedups_quarantines_and_requires_user_confirm(
     tmp_path: Path, monkeypatch
 ) -> None:
-    data_root = tmp_path / "PlainMarkData"
+    data_root = tmp_path / "HomebaseData"
     media = tmp_path / "Videos" / "Meetings"
     media.mkdir(parents=True)
 
@@ -120,7 +120,7 @@ def test_watch_scan_ingests_dedups_quarantines_and_requires_user_confirm(
 def test_dismiss_inbox_meeting_restores_video_and_prevents_reingest(
     tmp_path: Path, monkeypatch
 ) -> None:
-    data_root = tmp_path / "PlainMarkData"
+    data_root = tmp_path / "HomebaseData"
     media = tmp_path / "Videos"
     media.mkdir(parents=True)
 

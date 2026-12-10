@@ -69,6 +69,25 @@ function syncAppearanceToBackend(appearance: {
   });
 }
 
+const SETTINGS_STORAGE_KEY = 'homebase:settings:v2';
+const LEGACY_SETTINGS_STORAGE_KEY = 'plainmark:settings:v2';
+
+function migrateLegacySettingsStorage(): void {
+  if (typeof window === 'undefined' || typeof localStorage === 'undefined') return;
+  try {
+    if (!localStorage.getItem(SETTINGS_STORAGE_KEY)) {
+      const legacy = localStorage.getItem(LEGACY_SETTINGS_STORAGE_KEY);
+      if (legacy) {
+        localStorage.setItem(SETTINGS_STORAGE_KEY, legacy);
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+migrateLegacySettingsStorage();
+
 export const useSettingsStore = create<SettingsState>()(
   persist(
     (set, get) => ({
@@ -168,7 +187,7 @@ export const useSettingsStore = create<SettingsState>()(
       }
     }),
     {
-      name: 'plainmark:settings:v2',
+      name: SETTINGS_STORAGE_KEY,
       version: 3,
       partialize: (state) => ({
         viewMode: state.viewMode,

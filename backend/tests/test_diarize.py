@@ -77,7 +77,7 @@ def test_chunk_loop_covers_every_frame_and_keeps_the_cache_bounded() -> None:
 
 
 def setup(tmp_path: Path) -> tuple[TestClient, str, Path]:
-    client = TestClient(create_app(data_root=tmp_path / "PlainMarkData"))
+    client = TestClient(create_app(data_root=tmp_path / "HomebaseData"))
     media = tmp_path / "Videos"
     media.mkdir()
     client.put("/api/settings", json={"meetingsWatch": {"watchPath": str(media)}})
@@ -144,7 +144,7 @@ def test_failures_are_reported_and_only_one_run_at_a_time(tmp_path: Path, monkey
 
 def test_a_run_cut_off_by_a_restart_shows_as_failed(tmp_path: Path) -> None:
     client, mid, _ = setup(tmp_path)
-    mdir = next((tmp_path / "PlainMarkData").rglob(f"{mid}/meeting.json")).parent
+    mdir = next((tmp_path / "HomebaseData").rglob(f"{mid}/meeting.json")).parent
     (mdir / "diarization.json").write_text(json.dumps({"status": "running"}), encoding="utf-8")
     state = client.get(f"/api/meetings/{mid}/diarization").json()
     assert state["status"] == "failed" and "Interrupted" in state["error"]

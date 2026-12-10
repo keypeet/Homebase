@@ -17,8 +17,10 @@ from pathlib import Path
 from . import privacy
 
 PROMPT_VERSION = "meeting-summary-v1"
-LMSTUDIO_CHAT_URL = os.environ.get(
-    "PLAINMARK_LMSTUDIO_URL", "http://127.0.0.1:1234/v1/chat/completions"
+LMSTUDIO_CHAT_URL = (
+    os.environ.get("HOMEBASE_LMSTUDIO_URL", "").strip()
+    or os.environ.get("PLAINMARK_LMSTUDIO_URL", "").strip()
+    or "http://127.0.0.1:1234/v1/chat/completions"
 )
 
 EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")

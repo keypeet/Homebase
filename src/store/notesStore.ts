@@ -104,7 +104,7 @@ export const useNotesStore = create<NotesState>((set, get) => {
             : projects[0]?.slug ?? null
       }));
     } catch (error) {
-      console.error('PlainMark: load projects failed', error);
+      console.error('Homebase: load projects failed', error);
       set({ loaded: true, backendOnline: false });
     }
   };
@@ -164,7 +164,7 @@ export const useNotesStore = create<NotesState>((set, get) => {
           set({ selectedProjectSlug: created.slug, activeScope: `project:${created.slug}` });
           return created;
         } catch (error) {
-          console.error('PlainMark: create project failed', error);
+          console.error('Homebase: create project failed', error);
           return null;
         }
       }),
@@ -210,7 +210,7 @@ export const useNotesStore = create<NotesState>((set, get) => {
           await refreshInternal();
           return note;
         } catch (error) {
-          console.error('PlainMark: create note failed', error);
+          console.error('Homebase: create note failed', error);
           return null;
         }
       }),
@@ -223,7 +223,7 @@ export const useNotesStore = create<NotesState>((set, get) => {
           await refreshInternal();
           return note;
         } catch (error) {
-          console.error('PlainMark: create note in scope failed', error);
+          console.error('Homebase: create note in scope failed', error);
           return null;
         }
       }),
@@ -235,7 +235,7 @@ export const useNotesStore = create<NotesState>((set, get) => {
           await refreshInternal();
           return note;
         } catch (error) {
-          console.error('PlainMark: rename note failed', error);
+          console.error('Homebase: rename note failed', error);
           return null;
         }
       }),
@@ -247,7 +247,7 @@ export const useNotesStore = create<NotesState>((set, get) => {
           await refreshInternal();
           return note;
         } catch (error) {
-          console.error('PlainMark: move note failed', error);
+          console.error('Homebase: move note failed', error);
           return null;
         }
       }),
@@ -264,7 +264,7 @@ export const useNotesStore = create<NotesState>((set, get) => {
         await get().refreshScratches();
         return created;
       } catch (error) {
-        console.error('PlainMark: create scratch failed', error);
+        console.error('Homebase: create scratch failed', error);
         return null;
       }
     },
@@ -299,7 +299,7 @@ export const useNotesStore = create<NotesState>((set, get) => {
           await refreshInternal();
           return { importedProjects: result.importedProjects, importedNotes: result.importedNotes };
         } catch (error) {
-          console.error('PlainMark: legacy import failed', error);
+          console.error('Homebase: legacy import failed', error);
           return null;
         }
       })

@@ -1,7 +1,7 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
-const apiTarget = process.env.PLAINMARK_API_URL || 'http://127.0.0.1:4985';
+const apiTarget = process.env.HOMEBASE_API_URL || process.env.PLAINMARK_API_URL || 'http://127.0.0.1:4985';
 
 export default defineConfig({
   plugins: [react()],

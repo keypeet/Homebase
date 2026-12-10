@@ -47,8 +47,16 @@ MODEL_FILES = {
 UPSCALE = 1.5
 RUNTIME_PACKAGE = "openthai_ocr_runtime"
 
-TYPHOON_URL = os.environ.get("PLAINMARK_LMSTUDIO_URL", "http://127.0.0.1:1234/v1/chat/completions")
-TYPHOON_MODEL = os.environ.get("PLAINMARK_TYPHOON_OCR_MODEL", "typhoon-ocr2-2b")
+TYPHOON_URL = (
+    os.environ.get("HOMEBASE_LMSTUDIO_URL", "").strip()
+    or os.environ.get("PLAINMARK_LMSTUDIO_URL", "").strip()
+    or "http://127.0.0.1:1234/v1/chat/completions"
+)
+TYPHOON_MODEL = (
+    os.environ.get("HOMEBASE_TYPHOON_OCR_MODEL", "").strip()
+    or os.environ.get("PLAINMARK_TYPHOON_OCR_MODEL", "").strip()
+    or "typhoon-ocr2-2b"
+)
 TYPHOON_MIN_LONG_SIDE = 1600
 TYPHOON_MAX_TOKENS = 8192
 TYPHOON_PROMPT = (

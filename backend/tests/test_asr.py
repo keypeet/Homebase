@@ -88,7 +88,7 @@ def test_a_looped_piece_is_decoded_again_and_leftover_repeats_are_collapsed() ->
 
 
 def setup(tmp_path: Path) -> tuple[TestClient, str, Path]:
-    client = TestClient(create_app(data_root=tmp_path / "PlainMarkData"))
+    client = TestClient(create_app(data_root=tmp_path / "HomebaseData"))
     media = tmp_path / "Videos"
     media.mkdir()
     client.put("/api/settings", json={"meetingsWatch": {"watchPath": str(media)}})
@@ -138,7 +138,7 @@ def test_a_new_transcript_is_labelled_with_speakers_found_earlier(
 ) -> None:
     client, mid, video = setup(tmp_path)
     client.patch(f"/api/meetings/{mid}", json={"videoPath": str(video)})
-    mdir = next((tmp_path / "PlainMarkData").rglob(f"{mid}/meeting.json")).parent
+    mdir = next((tmp_path / "HomebaseData").rglob(f"{mid}/meeting.json")).parent
     diarization = {
         "status": "done",
         "speakers": [{"id": "spk1", "name": "Bo", "talkSec": 5.0, "share": 1.0, "isMe": False}],
@@ -181,7 +181,7 @@ def test_failures_keep_the_transcript_and_only_one_run_at_a_time(
 
 def test_a_run_cut_off_by_a_restart_shows_as_failed(tmp_path: Path) -> None:
     client, mid, _ = setup(tmp_path)
-    mdir = next((tmp_path / "PlainMarkData").rglob(f"{mid}/meeting.json")).parent
+    mdir = next((tmp_path / "HomebaseData").rglob(f"{mid}/meeting.json")).parent
     (mdir / "asr.json").write_text(json.dumps({"status": "running"}), encoding="utf-8")
     state = client.get(f"/api/meetings/{mid}/asr").json()
     assert state["status"] == "failed" and "Interrupted" in state["error"]
@@ -214,8 +214,13 @@ def test_model_dir_uses_local_ai_models_and_allows_per_model_override(
     shared = tmp_path / "shared_models"
     override = tmp_path / "custom_asr"
     monkeypatch.setenv("LOCAL_AI_MODELS", str(shared))
+    monkeypatch.delenv("HOMEBASE_ASR_MODEL_DIR", raising=False)
     monkeypatch.delenv("PLAINMARK_ASR_MODEL_DIR", raising=False)
     assert config.asr_model_dir() == (shared / "pruksa-v2").resolve()
 
+    monkeypatch.setenv("HOMEBASE_ASR_MODEL_DIR", str(override))
+    assert config.asr_model_dir() == override.resolve()
+
+    monkeypatch.delenv("HOMEBASE_ASR_MODEL_DIR", raising=False)
     monkeypatch.setenv("PLAINMARK_ASR_MODEL_DIR", str(override))
     assert config.asr_model_dir() == override.resolve()

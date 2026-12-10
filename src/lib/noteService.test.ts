@@ -26,8 +26,8 @@ describe('sanitizeName', () => {
 
 describe('noteGroupName', () => {
   it('คืนชื่อโฟลเดอร์แม่ของโน้ต (กลุ่ม)', () => {
-    expect(noteGroupName('C:\\Users\\x\\Documents\\PlainMark\\งานบริษัท\\โน้ตใหม่.md')).toBe('งานบริษัท');
-    expect(noteGroupName('C:\\Users\\x\\Documents\\PlainMark\\2026-07-03\\meeting.md')).toBe('2026-07-03');
+    expect(noteGroupName('C:\\Users\\x\\Documents\\Homebase\\งานบริษัท\\โน้ตใหม่.md')).toBe('งานบริษัท');
+    expect(noteGroupName('C:\\Users\\x\\Documents\\Homebase\\2026-07-03\\meeting.md')).toBe('2026-07-03');
     expect(noteGroupName('/home/x/notes/กลุ่มA/note.md')).toBe('กลุ่มA');
   });
 

@@ -1,4 +1,4 @@
-// HTTP client for the local PlainMark v2 FastAPI backend (127.0.0.1:4985).
+// HTTP client for the local Homebase FastAPI backend (127.0.0.1:4985).
 // Same-origin in production (served by FastAPI) and proxied via Vite in dev.
 
 export interface NoteMeta {

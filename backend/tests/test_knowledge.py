@@ -29,7 +29,7 @@ class _FakeHttpResponse:
 
 def test_detect_source_type_and_url_validation() -> None:
     assert knowledge.detect_source_type("https://youtu.be/dQw4w9WgXcQ") == "youtube"
-    assert knowledge.detect_source_type("https://github.com/keypeet/PlainMark") == "github"
+    assert knowledge.detect_source_type("https://github.com/keypeet/Homebase") == "github"
     assert knowledge.detect_source_type("https://example.com/spec.pdf") == "pdf"
     assert knowledge.detect_source_type("", "diagram.PNG") == "image"
     assert knowledge.detect_source_type("", "notes.md") == "note"
@@ -100,7 +100,7 @@ def test_knowledge_capture_upload_summarize_and_digest_api(
     client = TestClient(app)
 
     # Create project to test suggestedProject validation and asset move
-    client.post("/api/projects", json={"name": "PlainMark"})
+    client.post("/api/projects", json={"name": "Homebase"})
 
     monkeypatch.setattr(
         knowledge,
@@ -141,9 +141,9 @@ def test_knowledge_capture_upload_summarize_and_digest_api(
                     "summary": "สรุปสั้น RAG ออฟไลน์",
                     "whatIsIt": "วิธีค้นหาข้อมูลส่วนตัวก่อนตอบ",
                     "keyPoints": ["เก็บไฟล์ในเครื่อง", "ใช้ FTS5 ช่วยค้น"],
-                    "howToApply": "นำมาต่อกับ Knowledge Hub ของ PlainMark",
+                    "howToApply": "นำมาต่อกับ Knowledge Hub ของ Homebase",
                     "tags": ["rag", "offline"],
-                    "suggestedProject": "PlainMark",
+                    "suggestedProject": "Homebase",
                 },
                 ensure_ascii=False,
             ),
@@ -157,9 +157,9 @@ def test_knowledge_capture_upload_summarize_and_digest_api(
     s_data = summarized.json()
     assert s_data["whatIsIt"] == "วิธีค้นหาข้อมูลส่วนตัวก่อนตอบ"
     assert s_data["keyPoints"] == ["เก็บไฟล์ในเครื่อง", "ใช้ FTS5 ช่วยค้น"]
-    assert s_data["howToApply"] == "นำมาต่อกับ Knowledge Hub ของ PlainMark"
+    assert s_data["howToApply"] == "นำมาต่อกับ Knowledge Hub ของ Homebase"
     assert s_data["tags"] == ["rag", "offline"]
-    assert s_data["suggestedProject"] == "PlainMark"
+    assert s_data["suggestedProject"] == "Homebase"
     assert s_data["provenance"]["model"] == "qwen3-local"
     assert s_data["provenance"]["prompt_version"] == "knowledge-item-v1"
 
@@ -192,12 +192,12 @@ def test_knowledge_capture_upload_summarize_and_digest_api(
         json={
             "itemType": "knowledge",
             "idOrPath": md_item["id"],
-            "targetScope": "project:PlainMark",
+            "targetScope": "project:Homebase",
         },
     )
     assert moved.status_code == 200
     moved_asset = (
-        tmp_path / "projects" / "PlainMark" / "knowledge" / "assets" / md_item["assetPath"]
+        tmp_path / "projects" / "Homebase" / "knowledge" / "assets" / md_item["assetPath"]
     )
     assert moved_asset.is_file()
 
@@ -223,7 +223,7 @@ def test_knowledge_capture_upload_summarize_and_digest_api(
             json.dumps(
                 {
                     "interestHeadline": "วันนี้สนใจเรื่องการค้นหาเอกสารออฟไลน์",
-                    "digestMarkdown": "เชื่อมโยงความรู้ RAG เข้ากับโปรเจค PlainMark",
+                    "digestMarkdown": "เชื่อมโยงความรู้ RAG เข้ากับโปรเจค Homebase",
                     "interestSignals": ["RAG", "FTS5"],
                 },
                 ensure_ascii=False,
@@ -341,13 +341,13 @@ def test_knowledge_extraction_warnings_and_pdf_reader(
     text_pdf_res = client.post(
         "/api/knowledge/upload",
         data={"scope": "general", "reason": "ใช้อ้างอิง"},
-        files={"file": ("guide.pdf", _minimal_text_pdf("PlainMark PDF Test"), "application/pdf")},
+        files={"file": ("guide.pdf", _minimal_text_pdf("Homebase PDF Test"), "application/pdf")},
     )
     assert text_pdf_res.status_code == 200
     text_pdf_item = text_pdf_res.json()
     assert text_pdf_item["sourceType"] == "pdf"
     assert text_pdf_item["fetchStatus"] == "ok"
-    assert "PlainMark PDF Test" in text_pdf_item["content"]
+    assert "Homebase PDF Test" in text_pdf_item["content"]
 
     blank_writer = PdfWriter()
     blank_writer.add_blank_page(width=200, height=200)

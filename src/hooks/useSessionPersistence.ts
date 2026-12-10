@@ -119,7 +119,7 @@ export function useSessionPersistence() {
       // ส่ง session + dirty note ด้วย sendBeacon / keepalive ก่อนปิดแท็บ/หน้าต่าง Edge
       const payload = buildSessionPayload();
       try {
-        localStorage.setItem('plainmark:session:v2', JSON.stringify(payload));
+        localStorage.setItem('homebase:session:v2', JSON.stringify(payload));
       } catch {
         // ignore
       }

@@ -1,4 +1,4 @@
-"""Silent Windows Desktop App launcher for Homebase (PlainMark v2).
+"""Silent Windows Desktop App launcher for Homebase.
 
 Starts the local FastAPI backend silently in the background (reused across
 launches and stoppable via `--stop`), and opens Edge or Chrome in an isolated
@@ -17,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 BACKEND_DIR = ROOT / "backend"
 DEFAULT_PORT = 4985
-APP_DATA_DIR = Path(os.environ.get("LOCALAPPDATA", str(ROOT))) / "PlainMark"
+APP_DATA_DIR = Path(os.environ.get("LOCALAPPDATA", str(ROOT))) / "Homebase"
 PID_FILE = APP_DATA_DIR / "backend.pid"
 LOG_FILE = APP_DATA_DIR / "backend.log"
 PROFILE_DIR = APP_DATA_DIR / "EdgeApp"
@@ -91,9 +91,9 @@ def start_server(port: int, data_dir: str = "") -> bool:
 
     APP_DATA_DIR.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
-    env["PLAINMARK_PORT"] = str(port)
+    env["HOMEBASE_PORT"] = str(port)
     if data_dir:
-        env["PLAINMARK_DATA_DIR"] = data_dir
+        env["HOMEBASE_DATA_DIR"] = data_dir
 
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
     logf = LOG_FILE.open("ab")
@@ -151,7 +151,7 @@ def open_app_window(port: int) -> None:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Launch Homebase as a Windows desktop app.")
     ap.add_argument("--port", type=int, default=DEFAULT_PORT, help="server port (default: 4985)")
-    ap.add_argument("--data-dir", default="", help="override PlainMark data directory")
+    ap.add_argument("--data-dir", default="", help="override Homebase data directory")
     ap.add_argument("--stop", action="store_true", help="stop the background server")
     args = ap.parse_args(argv)
     if args.stop:

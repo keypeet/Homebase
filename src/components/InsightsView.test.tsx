@@ -14,7 +14,7 @@ const monthlyTimeline = {
       counts: { notes: 2, meetings: 1, knowledge: 3, digests: 1 },
       generalVsProject: {
         general: { notes: 1, meetings: 0, knowledge: 2 },
-        projects: { PlainMark: { name: 'PlainMark', notes: 1, meetings: 1, knowledge: 1 } }
+        projects: { Homebase: { name: 'Homebase', notes: 1, meetings: 1, knowledge: 1 } }
       },
       topics: [
         {
@@ -30,7 +30,7 @@ const monthlyTimeline = {
           count: 1,
           generalCount: 0,
           projectCount: 1,
-          projects: ['PlainMark'],
+          projects: ['Homebase'],
           kind: 'project_active'
         }
       ],
@@ -70,9 +70,9 @@ const yearlyTimeline = {
 };
 
 const livingProfile = {
-  profileDir: 'C:/Users/KeyPe/PlainMarkData/profile',
+  profileDir: 'C:/Users/KeyPe/HomebaseData/profile',
   activeProjectsContext: {
-    content: '# Active Projects Context\n\n## PlainMark (`PlainMark`)',
+    content: '# Active Projects Context\n\n## Homebase (`Homebase`)',
     updatedAt: '2026-12-04T23:00:00'
   },
   learningAndGrowth: {

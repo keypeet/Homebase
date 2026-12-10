@@ -38,16 +38,16 @@ describe('docStore.hydrate', () => {
   it('restores notePath', () => {
     useDocStore.getState().hydrate({
       content: 'note body',
-      filePath: 'C:\\Documents\\PlainMark\\2026-07-02\\โน้ตใหม่.md',
+      filePath: 'C:\\Documents\\Homebase\\2026-07-02\\โน้ตใหม่.md',
       fileName: 'โน้ตใหม่.md',
-      notePath: 'C:\\Documents\\PlainMark\\2026-07-02\\โน้ตใหม่.md',
+      notePath: 'C:\\Documents\\Homebase\\2026-07-02\\โน้ตใหม่.md',
       dirty: false
     });
-    expect(useDocStore.getState().notePath).toBe('C:\\Documents\\PlainMark\\2026-07-02\\โน้ตใหม่.md');
+    expect(useDocStore.getState().notePath).toBe('C:\\Documents\\Homebase\\2026-07-02\\โน้ตใหม่.md');
   });
 
   it('newDocument clears notePath', () => {
-    useDocStore.getState().setNotePath('C:\\Documents\\PlainMark\\x\\y.md');
+    useDocStore.getState().setNotePath('C:\\Documents\\Homebase\\x\\y.md');
     useDocStore.getState().newDocument();
     expect(useDocStore.getState().notePath).toBeNull();
   });

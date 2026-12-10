@@ -1,4 +1,4 @@
-# PlainMark
+# Homebase
 
 Simple Markdown Note Editor: พิมพ์ง่ายเหมือน Notepad พร้อม Markdown Preview แบบเรียลไทม์
 
@@ -8,11 +8,11 @@ Simple Markdown Note Editor: พิมพ์ง่ายเหมือน Notep
 
 ## ดาวน์โหลดและติดตั้ง (Windows)
 
-**ดาวน์โหลดตรงจาก repo:** [PlainMark-Setup.exe](PlainMark-Setup.exe) (อยู่ที่ root ของ repo — กด Download / Raw ได้เลย)
+**ดาวน์โหลดตรงจาก repo:** [Homebase-Setup.exe](Homebase-Setup.exe) (อยู่ที่ root ของ repo — กด Download / Raw ได้เลย)
 
 ดับเบิลคลิกติดตั้ง — ไม่ต้องใช้สิทธิ์ผู้ดูแลระบบ (ติดตั้งเฉพาะผู้ใช้ปัจจุบัน)
 
-หรือไปที่หน้า [Releases](../../releases) เพื่อดาวน์โหลดแบบระบุเวอร์ชัน (`PlainMark_x.x.x_x64-setup.exe` หรือ `.msi`)
+หรือไปที่หน้า [Releases](../../releases) เพื่อดาวน์โหลดแบบระบุเวอร์ชัน (`Homebase_x.x.x_x64-setup.exe` หรือ `.msi`)
 
 ## ฟีเจอร์
 
@@ -41,7 +41,7 @@ Simple Markdown Note Editor: พิมพ์ง่ายเหมือน Notep
   โน้ตใหม่จะเข้ากลุ่มที่เลือกอยู่ (เปิดโน้ตไหนการเลือกก็ตามไปกลุ่มนั้น — ยังไม่ได้เลือก → เข้ากลุ่มรายวัน)
   สร้างกลุ่มตั้งชื่อเอง เปลี่ยนชื่อ/ย้าย/ลบได้
   เก็บเป็นไฟล์ `.md` จริงใน `<โฟลเดอร์เก็บโน้ต>\<ชื่อกลุ่ม>\` เปิดด้วยโปรแกรมอื่นหรือสำรองได้ทันที
-- **เลือกโฟลเดอร์เก็บโน้ตเองได้** — ค่าเริ่มต้นคือ `Documents\PlainMark` กดปุ่มโฟลเดอร์ท้ายแผงโน้ตเพื่อเปลี่ยน
+- **เลือกโฟลเดอร์เก็บโน้ตเองได้** — ค่าเริ่มต้นคือ `C:\Users\<user>\HomebaseData` (หรือ `HOMEBASE_DATA_DIR`) กดปุ่มโฟลเดอร์ท้ายแผงโน้ตเพื่อดูตำแหน่งเก็บโน้ต หรือใช้ปุ่มนำเข้าโน้ตเดิม (`Documents\PlainMark`)
   (เช่น เปลี่ยนเป็น `Downloads\MyNotes`) กลุ่มโน้ตจะถูกเก็บเป็น sub-folder ในโฟลเดอร์ที่เลือก
   พร้อมตัวเลือกย้ายโน้ตเดิมทั้งหมดไปที่ใหม่ให้อัตโนมัติ
 - **Auto-save เสมอ** — เนื้อหา ไฟล์ที่เปิดค้าง และสถานะล่าสุดถูกบันทึกตลอด รวมถึงตอนกดปิดหน้าต่าง
@@ -73,19 +73,19 @@ Simple Markdown Note Editor: พิมพ์ง่ายเหมือน Notep
 
 ```bash
 git clone <URL ของ repo นี้>
-cd PlainMark
+cd Homebase
 npm ci
 npm run tauri:build
 ```
 
 ไฟล์ติดตั้งจะอยู่ที่:
 
-- `src-tauri/target/release/bundle/nsis/PlainMark_x.x.x_x64-setup.exe`
-- `src-tauri/target/release/bundle/msi/PlainMark_x.x.x_x64_en-US.msi`
+- `src-tauri/target/release/bundle/nsis/Homebase_x.x.x_x64-setup.exe`
+- `src-tauri/target/release/bundle/msi/Homebase_x.x.x_x64_en-US.msi`
 
 > **หมายเหตุถ้าโปรเจกต์อยู่ใน OneDrive:** OneDrive อาจ lock ไฟล์ระหว่าง cargo build ทำให้ build ล้มเหลว
 > แก้โดยตั้ง `CARGO_TARGET_DIR` ชี้ออกนอก OneDrive เช่น
-> `setx CARGO_TARGET_DIR "%LOCALAPPDATA%\plainmark-cargo-target"`
+> `setx CARGO_TARGET_DIR "%LOCALAPPDATA%\homebase-cargo-target"`
 > (ไฟล์ bundle จะไปอยู่ใต้โฟลเดอร์นั้นแทน `src-tauri/target`)
 
 ## Development
@@ -127,10 +127,10 @@ push tag รูปแบบ `v*` (เช่น `v0.1.0`) → workflow `Release` 
 
 | ข้อมูล | ตำแหน่ง |
 |---|---|
-| โน้ตทั้งหมด | `Documents\PlainMark\` (ค่าเริ่มต้น — เปลี่ยนได้จากปุ่มท้ายแผงโน้ต) |
+| โน้ตทั้งหมด | `C:\Users\<user>\HomebaseData\` (ค่าเริ่มต้น — หรือกำหนดผ่าน `HOMEBASE_DATA_DIR`) |
 | รูปที่แทรกในโน้ต | `<กลุ่ม>\<ชื่อโน้ต>.assets\` (ข้างไฟล์โน้ต) |
 | ประวัติเวอร์ชันของโน้ต | `<กลุ่ม>\.history\<ชื่อโน้ต>\<เวลา>.md` |
-| session ล่าสุด (กันงานหาย) | `%APPDATA%\com.plainmark.app\session.json` |
+| session ล่าสุด (กันงานหาย) | `HomebaseData\session.json` + `localStorage` (`homebase:session:v2`) |
 | การตั้งค่า (ธีม/เลย์เอาต์/โฟลเดอร์เก็บโน้ต/ซูม/รายการซ่อน/ประวัติ) | localStorage ของแอป |
 
 ## คีย์ลัด

@@ -138,7 +138,7 @@ export default function App() {
         setSection('notes');
         editorRef.current?.focus();
       } catch (error) {
-        console.error('PlainMark: open note failed', error);
+        console.error('Homebase: open note failed', error);
         showNotice('เปิดโน้ตไม่สำเร็จ');
       }
     },
@@ -153,7 +153,7 @@ export default function App() {
         setSection('notes');
         editorRef.current?.focus();
       } catch (error) {
-        console.error('PlainMark: open scratch failed', error);
+        console.error('Homebase: open scratch failed', error);
         showNotice('เปิดกระดาษร่างไม่สำเร็จ');
       }
     },
@@ -324,7 +324,7 @@ export default function App() {
         closeNotePath(note.path);
         showNotice('ลบโน้ตแล้ว');
       } catch (error) {
-        console.error('PlainMark: quick delete note failed', error);
+        console.error('Homebase: quick delete note failed', error);
         showNotice('ลบโน้ตไม่สำเร็จ');
       }
     },
@@ -341,7 +341,7 @@ export default function App() {
         }
         showNotice('ลบกระดาษร่างแล้ว');
       } catch (error) {
-        console.error('PlainMark: quick delete scratch failed', error);
+        console.error('Homebase: quick delete scratch failed', error);
         showNotice('ลบกระดาษร่างไม่สำเร็จ');
       }
     },
@@ -360,7 +360,7 @@ export default function App() {
           showNotice('เปลี่ยนชื่อโน้ตไม่สำเร็จ');
         }
       } catch (error) {
-        console.error('PlainMark: rename note failed', error);
+        console.error('Homebase: rename note failed', error);
         showNotice('เปลี่ยนชื่อโน้ตไม่สำเร็จ');
       }
     },

@@ -44,7 +44,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: ${{ github.ref_name }}
-          releaseName: 'PlainMark ${{ github.ref_name }}'
+          releaseName: 'Homebase ${{ github.ref_name }}'
           releaseBody: 'ดาวน์โหลดตัวติดตั้ง Windows ได้จากไฟล์ด้านล่าง: `-setup.exe` (แนะนำ) หรือ `.msi`'
           releaseDraft: true
           prerelease: false

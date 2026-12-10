@@ -32,6 +32,6 @@ export function openTextFile(): Promise<LoadedFile | null> {
 }
 
 export function exportTextFile(content: string, filename: string, extension: 'md' | 'txt'): void {
-  const base = filename.replace(/\.(md|markdown|txt)$/i, '') || 'plainmark-note';
+  const base = filename.replace(/\.(md|markdown|txt)$/i, '') || 'homebase-note';
   downloadTextFile(content, `${base}.${extension}`);
 }

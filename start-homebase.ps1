@@ -1,4 +1,4 @@
-# Launches PlainMark v2 locally without unsigned .exe builds (Windows Smart App Control safe).
+# Launches Homebase locally without unsigned .exe builds (Windows Smart App Control safe).
 # 1. Starts FastAPI backend on 127.0.0.1:4985 if not already listening.
 # 2. Opens Edge in standalone desktop app mode (--app=http://127.0.0.1:4985).
 param(
@@ -12,7 +12,7 @@ $backendDir = Join-Path $repoRoot 'backend'
 $venvPython = Join-Path $backendDir '.venv\Scripts\python.exe'
 $url = "http://127.0.0.1:$Port"
 $healthUrl = "$url/api/health"
-$logDir = Join-Path $env:LOCALAPPDATA 'PlainMark'
+$logDir = Join-Path $env:LOCALAPPDATA 'Homebase'
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 
 function Test-BackendAlive {
@@ -29,9 +29,9 @@ if (-not (Test-BackendAlive)) {
         throw "Backend venv not found at $venvPython. Run: uv sync --directory `"$backendDir`""
     }
     if ($DataDir) {
-        $env:PLAINMARK_DATA_DIR = $DataDir
+        $env:HOMEBASE_DATA_DIR = $DataDir
     }
-    $env:PLAINMARK_PORT = "$Port"
+    $env:HOMEBASE_PORT = "$Port"
 
     $stdoutLog = Join-Path $logDir 'backend.out.log'
     $stderrLog = Join-Path $logDir 'backend.err.log'
@@ -52,7 +52,7 @@ if (-not (Test-BackendAlive)) {
         }
     }
     if (-not $ready) {
-        throw "PlainMark backend failed to start on $url. Check $stderrLog"
+        throw "Homebase backend failed to start on $url. Check $stderrLog"
     }
 }
 

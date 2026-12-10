@@ -1,1 +1,1 @@
-"""PlainMark v2 local backend package."""
+"""Homebase local backend package."""

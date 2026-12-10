@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 
 SKIP_EXTS = {".mp4", ".mkv", ".wav", ".mov", ".avi", ".m4a", ".mp3", ".flac", ".webm"}
-SKIP_PREFIXES = ("plainmark.sqlite",)
+SKIP_PREFIXES = ("homebase.sqlite", "plainmark.sqlite")
 
 
 def _should_skip_file(path: Path) -> bool:
@@ -105,8 +105,8 @@ def run_backup(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="PlainMark v2 Source-of-Truth Backup")
-    parser.add_argument("--source", required=True, help="Path to PlainMarkData")
+    parser = argparse.ArgumentParser(description="Homebase Source-of-Truth Backup")
+    parser.add_argument("--source", required=True, help="Path to HomebaseData")
     parser.add_argument("--dest", required=True, help="Path to backup destination")
     parser.add_argument("--keep-daily", type=int, default=7)
     parser.add_argument("--keep-weekly", type=int, default=4)

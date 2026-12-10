@@ -220,7 +220,7 @@ def replace_all_index(conn: sqlite3.Connection, rows: list[dict]) -> None:
 
 
 def rebuild_index_from_disk(db_path: Path, rows: list[dict]) -> int:
-    """Drop and recreate plainmark.sqlite from disk rows (Derived Index Guarantee)."""
+    """Drop and recreate homebase.sqlite from disk rows (Derived Index Guarantee)."""
     for suffix in ("", "-wal", "-shm"):
         candidate = db_path.with_name(db_path.name + suffix)
         if candidate.exists():

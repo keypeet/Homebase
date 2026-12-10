@@ -1,4 +1,4 @@
-"""FastAPI local backend for PlainMark v2."""
+"""FastAPI local backend for Homebase."""
 
 from __future__ import annotations
 
@@ -191,7 +191,7 @@ class RenameSpeakerBody(BaseModel):
 
 def create_app(data_root: Path | None = None) -> FastAPI:
     storage = WorkspaceStorage(data_root or config.default_data_root())
-    app = FastAPI(title="PlainMark v2 Local API", version="2.0.0")
+    app = FastAPI(title="Homebase Local API", version="2.0.0")
     app.state.storage = storage
 
     app.add_middleware(

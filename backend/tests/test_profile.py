@@ -15,7 +15,7 @@ from app.storage import WorkspaceStorage
 
 def _seed_workspace(tmp_path: Path) -> WorkspaceStorage:
     storage = WorkspaceStorage(tmp_path)
-    storage.create_project("PlainMark", repo_path="C:/dev/personal/PlainMark")
+    storage.create_project("Homebase", repo_path="C:/dev/personal/Homebase")
     storage.create_project("SecretProj", hidden=True)
 
     # Scratch note (must be excluded)
@@ -54,11 +54,11 @@ def _seed_workspace(tmp_path: Path) -> WorkspaceStorage:
     )
 
     # Visible project note, knowledge, and meeting (with raw transcript)
-    proj_note = storage.create_note("PlainMark", "Phase 4 Spec")
+    proj_note = storage.create_note("Homebase", "Phase 4 Spec")
     storage.write_note(proj_note["path"], "Architecture details", must_exist=True)
     storage.create_knowledge(
         {
-            "scope": "project:PlainMark",
+            "scope": "project:Homebase",
             "title": "OpenVINO Arc Guide",
             "date": "2026-12-02",
             "tags": ["OpenVINO"],
@@ -66,7 +66,7 @@ def _seed_workspace(tmp_path: Path) -> WorkspaceStorage:
     )
     mtg = storage.create_meeting(
         {
-            "scope": "project:PlainMark",
+            "scope": "project:Homebase",
             "title": "Sprint Sync",
             "date": "2026-12-04",
             "startTime": "10:00",
@@ -100,15 +100,15 @@ def test_refresh_living_profile_and_exclusions(tmp_path: Path) -> None:
     assert growth_md.is_file()
 
     monthly = json.loads(monthly_file.read_text(encoding="utf-8"))
-    assert monthly["counts"]["notes"] == 2  # general + PlainMark (no scratch, no hidden)
+    assert monthly["counts"]["notes"] == 2  # general + Homebase (no scratch, no hidden)
     assert monthly["counts"]["meetings"] == 1
-    assert monthly["counts"]["knowledge"] == 3  # 2 general + 1 PlainMark (no hidden)
+    assert monthly["counts"]["knowledge"] == 3  # 2 general + 1 Homebase (no hidden)
 
     topics_by_name = {t["topic"]: t for t in monthly["topics"]}
     assert topics_by_name["Rust"]["kind"] == "general_emerging"
     assert topics_by_name["Rust"]["generalCount"] == 2
     assert topics_by_name["OpenVINO"]["kind"] == "project_active"
-    assert topics_by_name["OpenVINO"]["projects"] == ["PlainMark"]
+    assert topics_by_name["OpenVINO"]["projects"] == ["Homebase"]
     assert "HiddenTag" not in topics_by_name
 
     yearly = json.loads(yearly_file.read_text(encoding="utf-8"))

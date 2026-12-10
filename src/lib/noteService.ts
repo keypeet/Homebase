@@ -80,7 +80,7 @@ export function writeNoteQueued(notePath: string, content: string): Promise<void
       });
     })
     .catch((error) => {
-      console.error('PlainMark: note save failed', error);
+      console.error('Homebase: note save failed', error);
     });
   noteWriteChains.set(notePath, chain);
   return chain;

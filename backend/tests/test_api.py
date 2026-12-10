@@ -1,4 +1,4 @@
-"""API tests for PlainMark v2 backend."""
+"""API tests for Homebase backend."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from app.main import create_app
 
 
 def make_client(tmp_path: Path) -> TestClient:
-    app = create_app(data_root=tmp_path / "PlainMarkData")
+    app = create_app(data_root=tmp_path / "HomebaseData")
     return TestClient(app)
 
 

@@ -12,7 +12,7 @@ PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
 
 
 def setup(tmp_path: Path) -> tuple[TestClient, Path, str]:
-    client = TestClient(create_app(data_root=tmp_path / "PlainMarkData"))
+    client = TestClient(create_app(data_root=tmp_path / "HomebaseData"))
     media = tmp_path / "Videos"
     (media / "Meetings").mkdir(parents=True)
     client.put("/api/settings", json={"meetingsWatch": {"watchPath": str(media)}})

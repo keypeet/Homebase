@@ -24,7 +24,8 @@ export interface SessionState {
   updatedAt: number;
 }
 
-const browserKey = 'plainmark:session:v2';
+const browserKey = 'homebase:session:v2';
+const legacyBrowserKey = 'plainmark:session:v2';
 
 let writeChain: Promise<void> = Promise.resolve();
 let pending: SessionState | null = null;
@@ -52,7 +53,7 @@ export function saveSession(state: SessionState): Promise<void> {
       if (snapshot) await apiSaveSession(snapshot);
     })
     .catch((error) => {
-      console.error('PlainMark: session save failed', error);
+      console.error('Homebase: session save failed', error);
     });
   return writeChain;
 }
@@ -70,7 +71,17 @@ export async function loadSession(): Promise<SessionState | null> {
       // backend unreachable during tests or startup fallback
     }
   }
-  const raw = localStorage.getItem(browserKey);
+  let raw = localStorage.getItem(browserKey);
+  if (!raw) {
+    raw = localStorage.getItem(legacyBrowserKey);
+    if (raw) {
+      try {
+        localStorage.setItem(browserKey, raw);
+      } catch {
+        // ignore quota errors during migration
+      }
+    }
+  }
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as SessionState;
@@ -82,6 +93,7 @@ export async function loadSession(): Promise<SessionState | null> {
 
 export async function clearSession(): Promise<void> {
   localStorage.removeItem(browserKey);
+  localStorage.removeItem(legacyBrowserKey);
   if (canUseBackend()) {
     try {
       await apiSaveSession({ tabs: [], activeTabId: null, updatedAt: Date.now() });

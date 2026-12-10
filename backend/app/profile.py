@@ -1,4 +1,4 @@
-"""Living Personal Profile & Monthly/Yearly Interests Timeline for PlainMark v2."""
+"""Living Personal Profile & Monthly/Yearly Interests Timeline for Homebase."""
 
 from __future__ import annotations
 

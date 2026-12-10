@@ -1,4 +1,4 @@
-"""Privacy gate and PII redaction for PlainMark v2."""
+"""Privacy gate and PII redaction for Homebase."""
 
 from __future__ import annotations
 
