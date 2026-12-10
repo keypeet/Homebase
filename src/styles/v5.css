@@ -96,6 +96,10 @@ body {
   flex: 1;
 }
 
+.rail-nav-left svg {
+  flex-shrink: 0;
+}
+
 .rail-nav-label {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -109,6 +113,7 @@ body {
   padding: 1px 7px;
   border-radius: var(--r-pill);
   font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
 }
 
 .rail-section-head {
@@ -124,6 +129,7 @@ body {
 .rail-scroll {
   flex: 1;
   min-height: 0;
+  overflow-x: hidden;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -134,9 +140,18 @@ body {
   display: flex;
   align-items: center;
   gap: 2px;
+  min-width: 0;
+  width: 100%;
+}
+
+.rail-project-row .rail-nav-btn {
+  flex: 1;
+  min-width: 0;
+  width: auto;
 }
 
 .rail-project-row .rail-hide-btn {
+  display: none;
   opacity: 0;
   width: 24px;
   height: 24px;
@@ -144,13 +159,14 @@ body {
   border-radius: var(--r-pill);
   background: transparent;
   color: var(--ink-3);
-  display: grid;
   place-items: center;
   cursor: pointer;
   flex-shrink: 0;
 }
 
-.rail-project-row:hover .rail-hide-btn {
+.rail-project-row:hover .rail-hide-btn,
+.rail-project-row:focus-within .rail-hide-btn {
+  display: grid;
   opacity: 1;
 }
 

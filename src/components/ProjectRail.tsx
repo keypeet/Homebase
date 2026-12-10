@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { type FormEvent, useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
@@ -11,7 +11,8 @@ import {
   Pencil,
   Search,
   Settings,
-  Sun
+  Sun,
+  X
 } from 'lucide-react';
 import { flushNoteWrites } from '../lib/noteService';
 import { useDocStore } from '../store/docStore';
@@ -44,6 +45,10 @@ export function ProjectRail({ section, onSelectSection, onOpenSearch, onNotice }
   } = useNotesStore();
   const { theme, setTheme } = useSettingsStore();
   const [hiddenOpen, setHiddenOpen] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [newProjectName, setNewProjectName] = useState('');
+  const [newProjectRepo, setNewProjectRepo] = useState('');
+  const [creatingProject, setCreatingProject] = useState(false);
 
   const visibleProjects = projects.filter((p) => !p.hidden);
   const hiddenProjects = projects.filter((p) => p.hidden);
@@ -65,15 +70,35 @@ export function ProjectRail({ section, onSelectSection, onOpenSearch, onNotice }
   };
 
   const handleAddProject = () => {
-    const name = window.prompt('ตั้งชื่อโปรเจคใหม่ (เช่น Self_development, งานประจำ):');
-    if (!name?.trim()) return;
-    const repoPath = window.prompt('ผูกกับโฟลเดอร์โค้ด/งานเดิม (ไม่บังคับ — เว้นว่างได้):', '');
-    void addProject(name.trim(), repoPath?.trim() || null).then((created) => {
+    setNewProjectName('');
+    setNewProjectRepo('');
+    setCreateOpen(true);
+  };
+
+  const closeCreateModal = () => {
+    if (creatingProject) return;
+    setCreateOpen(false);
+  };
+
+  const handleCreateProjectSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    const trimmedName = newProjectName.trim();
+    if (!trimmedName || creatingProject) return;
+    setCreatingProject(true);
+    try {
+      const created = await addProject(trimmedName, newProjectRepo.trim() || null);
       if (created) {
+        setCreateOpen(false);
+        setNewProjectName('');
+        setNewProjectRepo('');
         onNotice(`สร้าง "${created.name}" แล้ว`);
         if (section === 'settings') onSelectSection('notes');
+      } else {
+        onNotice('สร้างโปรเจคไม่สำเร็จ (อาจมีชื่อซ้ำ)');
       }
-    });
+    } finally {
+      setCreatingProject(false);
+    }
   };
 
   const handleRenameProject = async (slug: string, currentName: string) => {
@@ -230,6 +255,76 @@ export function ProjectRail({ section, onSelectSection, onOpenSearch, onNotice }
           </span>
         </button>
       </div>
+
+      {createOpen && (
+        <div
+          className="v5-modal-backdrop"
+          onMouseDown={closeCreateModal}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') closeCreateModal();
+          }}
+        >
+          <form
+            className="v5-modal"
+            onMouseDown={(e) => e.stopPropagation()}
+            onSubmit={(e) => void handleCreateProjectSubmit(e)}
+          >
+            <div className="settings-row">
+              <h3>สร้างโปรเจคใหม่</h3>
+              <button
+                type="button"
+                className="note-mini-icon-btn"
+                onClick={closeCreateModal}
+                aria-label="ปิด"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="v5-field">
+              <label htmlFor="create-project-name">ชื่อโปรเจค</label>
+              <input
+                id="create-project-name"
+                className="settings-input"
+                placeholder="เช่น Self_development, งานประจำ"
+                value={newProjectName}
+                onChange={(e) => setNewProjectName(e.target.value)}
+                autoFocus
+                required
+              />
+            </div>
+
+            <div className="v5-field">
+              <label htmlFor="create-project-repo">ผูกกับโฟลเดอร์โค้ด/งานเดิม (ไม่บังคับ)</label>
+              <input
+                id="create-project-repo"
+                className="settings-input"
+                placeholder="เว้นว่างได้ เช่น C:\dev\my-project"
+                value={newProjectRepo}
+                onChange={(e) => setNewProjectRepo(e.target.value)}
+              />
+            </div>
+
+            <div className="settings-row" style={{ justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                className="v5-btn"
+                onClick={closeCreateModal}
+                disabled={creatingProject}
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="submit"
+                className="v5-btn primary"
+                disabled={!newProjectName.trim() || creatingProject}
+              >
+                {creatingProject ? 'กำลังสร้าง…' : 'สร้างโปรเจค'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </aside>
   );
 }
