@@ -31,7 +31,7 @@ import { exportTextFile, openTextFile } from './lib/fileService';
 import { inlineNoteImages } from './lib/imageAssets';
 import { flushNoteWrites, noteGroupName, readNote, writeNoteQueued } from './lib/noteService';
 import type { NoteMeta } from './lib/noteService';
-import { useDocStore } from './store/docStore';
+import { normalizeNoteScope, resolveTabScope, useDocStore } from './store/docStore';
 import { useNotesStore } from './store/notesStore';
 import { useSettingsStore } from './store/settingsStore';
 import type { AppSection, EditorApi, EditorWidthPreset } from './types';
@@ -91,6 +91,7 @@ export default function App() {
   } = useSettingsStore();
 
   const activeScope = useNotesStore((s) => s.activeScope);
+  const loaded = useNotesStore((s) => s.loaded);
 
   const showNotice = useCallback((message: string) => {
     setNotice(message);
@@ -129,14 +130,29 @@ export default function App() {
   }, [content, scratchId]);
 
   const openNote = useCallback(
-    async (note: NoteMeta) => {
+    async (note: NoteMeta, options?: { expectedScope?: string }) => {
       try {
         await flushNoteWrites();
         const noteContent = await readNote(note.path);
+        if (
+          options?.expectedScope &&
+          normalizeNoteScope(useNotesStore.getState().activeScope) !== options.expectedScope
+        ) {
+          return;
+        }
         const slug = note.projectSlug || noteGroupName(note.path) || 'Inbox';
+        const targetScope = resolveTabScope({ notePath: note.path, projectSlug: slug });
+        if (
+          !options?.expectedScope &&
+          normalizeNoteScope(useNotesStore.getState().activeScope) !== targetScope
+        ) {
+          useNotesStore.getState().setActiveScope(targetScope);
+        }
         openNoteTab({ path: note.path, name: note.name, projectSlug: slug }, noteContent);
-        setSection('notes');
-        editorRef.current?.focus();
+        if (!options?.expectedScope) {
+          setSection('notes');
+          editorRef.current?.focus();
+        }
       } catch (error) {
         console.error('Homebase: open note failed', error);
         showNotice('เปิดโน้ตไม่สำเร็จ');
@@ -149,7 +165,7 @@ export default function App() {
     async (sc: ScratchMeta) => {
       try {
         const doc = await apiReadScratch(sc.id);
-        openPersistedScratchTab({ id: doc.id, title: doc.title, content: doc.content });
+        openPersistedScratchTab({ id: doc.id, title: doc.title, content: doc.content }, activeScope);
         setSection('notes');
         editorRef.current?.focus();
       } catch (error) {
@@ -157,7 +173,7 @@ export default function App() {
         showNotice('เปิดกระดาษร่างไม่สำเร็จ');
       }
     },
-    [openPersistedScratchTab, showNotice]
+    [activeScope, openPersistedScratchTab, showNotice]
   );
 
   const createNoteInActiveScope = useCallback(async () => {
@@ -166,33 +182,36 @@ export default function App() {
     if (note) {
       await openNote(note);
     } else {
-      openScratchTab('Untitled', '');
+      openScratchTab('Untitled', '', activeScope);
     }
   }, [activeScope, openNote, openScratchTab]);
 
   const createPersistedScratch = useCallback(async () => {
     const created = await useNotesStore.getState().addScratch();
     if (created) {
-      openPersistedScratchTab({
-        id: created.id,
-        title: created.title,
-        content: created.content
-      });
+      openPersistedScratchTab(
+        {
+          id: created.id,
+          title: created.title,
+          content: created.content
+        },
+        activeScope
+      );
       setSection('notes');
       editorRef.current?.focus();
       showNotice('สร้างกระดาษร่างแล้ว');
     } else {
-      openScratchTab('Untitled', '');
+      openScratchTab('Untitled', '', activeScope);
     }
-  }, [openPersistedScratchTab, openScratchTab, showNotice]);
+  }, [activeScope, openPersistedScratchTab, openScratchTab, showNotice]);
 
   const handleOpenExternal = useCallback(async () => {
-    const loaded = await openTextFile();
-    if (!loaded) return;
-    openScratchTab(loaded.name, loaded.content);
+    const loadedFile = await openTextFile();
+    if (!loadedFile) return;
+    openScratchTab(loadedFile.name, loadedFile.content, activeScope);
     setSection('notes');
-    showNotice(`เปิดไฟล์ ${loaded.name}`);
-  }, [openScratchTab, showNotice]);
+    showNotice(`เปิดไฟล์ ${loadedFile.name}`);
+  }, [activeScope, openScratchTab, showNotice]);
 
   const handleSave = useCallback(async () => {
     const state = useDocStore.getState();
@@ -294,27 +313,28 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // Sync left sidebar scope to match the currently selected note tab (unless viewing "all")
+  // Auto-switch editor tabs & open latest note when changing project/overview scope
   useEffect(() => {
-    const activeTab = useDocStore.getState().tabs.find((t) => t.id === activeTabId);
-    if (!activeTab?.notePath || activeTab.scratchId) return;
-    const normalizedPath = activeTab.notePath.replace(/\\/g, '/');
-    let targetScope: string | null = null;
-    if (
-      normalizedPath.startsWith('general/') ||
-      activeTab.projectSlug === 'general' ||
-      activeTab.projectSlug === '_general'
-    ) {
-      targetScope = 'general';
-    } else if (activeTab.projectSlug) {
-      targetScope = `project:${activeTab.projectSlug}`;
+    const targetScope = normalizeNoteScope(activeScope);
+    const docState = useDocStore.getState();
+    const activeTab = docState.tabs.find((t) => t.id === docState.activeTabId);
+    if (activeTab && resolveTabScope(activeTab) === targetScope) return;
+
+    const hadTab = docState.activateScope(targetScope);
+    if (!hadTab && loaded) {
+      const notesState = useNotesStore.getState();
+      const scopeNotes =
+        targetScope === 'general'
+          ? notesState.generalNotes
+          : targetScope.startsWith('project:')
+            ? notesState.projects.find((p) => p.slug === targetScope.slice('project:'.length))?.notes ?? []
+            : [];
+      if (scopeNotes.length > 0) {
+        const latest = [...scopeNotes].sort((a, b) => b.updatedAt - a.updatedAt)[0];
+        void openNote(latest, { expectedScope: targetScope });
+      }
     }
-    if (!targetScope) return;
-    const currentScope = useNotesStore.getState().activeScope;
-    if (currentScope !== 'all' && currentScope !== targetScope) {
-      useNotesStore.getState().setActiveScope(targetScope);
-    }
-  }, [activeTabId]);
+  }, [activeScope, loaded, openNote]);
 
   const handleQuickDeleteNote = useCallback(
     async (note: NoteMeta) => {

@@ -52,8 +52,7 @@ export function ProjectRail({ section, onSelectSection, onOpenSearch, onNotice }
 
   const visibleProjects = projects.filter((p) => !p.hidden);
   const hiddenProjects = projects.filter((p) => p.hidden);
-  const totalNotes =
-    generalNotes.length + visibleProjects.reduce((sum, p) => sum + p.notes.length, 0);
+  const overviewNotesCount = generalNotes.length;
 
   const isOverview = section !== 'settings' && (activeScope === 'all' || activeScope === 'general');
 
@@ -140,7 +139,7 @@ export function ProjectRail({ section, onSelectSection, onOpenSearch, onNotice }
           <Layers size={16} />
           <span className="rail-nav-label">ภาพรวม</span>
         </span>
-        <span className="rail-count">{totalNotes}</span>
+        <span className="rail-count">{overviewNotesCount}</span>
       </button>
 
       <div className="rail-section-head">

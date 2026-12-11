@@ -68,7 +68,7 @@ export function TopNavBar({
           </button>
         )}
         <h1 className="v5-scope-title">{scopeTitle}</h1>
-        {section !== 'settings' && isOverviewScope && (
+        {section !== 'settings' && section !== 'notes' && isOverviewScope && (
           <div className="v5-pill-switch v5-scope-switch" role="group" aria-label="สลับโหมดภาพรวม">
             <button
               type="button"

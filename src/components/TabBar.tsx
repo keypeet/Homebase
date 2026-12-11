@@ -1,6 +1,7 @@
 import { Download, FileText, FolderOpen, MoreHorizontal, Plus, Save, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { useDocStore } from '../store/docStore';
+import { normalizeNoteScope, resolveTabScope, useDocStore } from '../store/docStore';
+import { useNotesStore } from '../store/notesStore';
 
 interface TabBarProps {
   onNewTab: () => void;
@@ -11,6 +12,9 @@ interface TabBarProps {
 
 export function TabBar({ onNewTab, onOpenExternal, onSaveAll, onExport }: TabBarProps) {
   const { tabs, activeTabId, setActiveTab, closeTab, closeOtherTabs, closeTabsToRight } = useDocStore();
+  const activeScope = useNotesStore((s) => s.activeScope);
+  const currentScope = normalizeNoteScope(activeScope);
+  const visibleTabs = tabs.filter((tab) => resolveTabScope(tab) === currentScope);
   const [contextMenu, setContextMenu] = useState<{ tabId: string; x: number; y: number } | null>(null);
   const [actionsOpen, setActionsOpen] = useState(false);
 
@@ -27,7 +31,7 @@ export function TabBar({ onNewTab, onOpenExternal, onSaveAll, onExport }: TabBar
   return (
     <header className="tabbar">
       <div className="tabs-strip" role="tablist">
-        {tabs.map((tab) => {
+        {visibleTabs.map((tab) => {
           const active = tab.id === activeTabId;
           return (
             <div

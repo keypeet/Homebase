@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { flushNoteWrites, readNote, writeNoteQueued } from '../lib/noteService';
 import { flushSession, loadSession, saveSession } from '../lib/session';
-import { useDocStore } from '../store/docStore';
+import { normalizeNoteScope, resolveTabScope, useDocStore } from '../store/docStore';
+import { useNotesStore } from '../store/notesStore';
 
 let lastSessionFingerprint = '';
 
@@ -11,18 +12,21 @@ function serializeContentForSave(content: string, lineEnding: 'LF' | 'CRLF'): st
 
 function buildSessionPayload() {
   const { tabs, activeTabId } = useDocStore.getState();
+  const { activeScope } = useNotesStore.getState();
   return {
     tabs: tabs.map((tab) => ({
       id: tab.id,
       title: tab.title,
       notePath: tab.notePath,
       projectSlug: tab.projectSlug,
+      scope: tab.scope ?? null,
       // สำหรับแท็บที่ผูกกับไฟล์โน้ตจริงและบันทึกแล้ว ไม่ต้องอัดเนื้อหาซ้ำใน session.json ให้หนัก
       content: tab.notePath && !tab.dirty ? '' : tab.content,
       dirty: tab.dirty,
       lineEnding: tab.lineEnding
     })),
     activeTabId,
+    activeScope,
     updatedAt: Date.now()
   };
 }
@@ -30,7 +34,11 @@ function buildSessionPayload() {
 export async function persistActiveAndSession(): Promise<void> {
   const state = useDocStore.getState();
   const payload = buildSessionPayload();
-  const fingerprint = JSON.stringify({ tabs: payload.tabs, activeTabId: payload.activeTabId });
+  const fingerprint = JSON.stringify({
+    tabs: payload.tabs,
+    activeTabId: payload.activeTabId,
+    activeScope: payload.activeScope
+  });
 
   const tasks: Promise<void>[] = [];
   for (const tab of state.tabs) {
@@ -62,6 +70,7 @@ export function useSessionPersistence() {
   const sessionReady = useRef(false);
   const tabs = useDocStore((state) => state.tabs);
   const activeTabId = useDocStore((state) => state.activeTabId);
+  const activeScope = useNotesStore((state) => state.activeScope);
 
   useEffect(() => {
     let cancelled = false;
@@ -87,6 +96,20 @@ export function useSessionPersistence() {
           const valid = restored.filter((item): item is NonNullable<typeof item> => item !== null);
           if (!cancelled && valid.length > 0) {
             useDocStore.getState().hydrateTabs({ tabs: valid, activeTabId: session.activeTabId ?? valid[0].id });
+            if (typeof session.activeScope === 'string' && session.activeScope.trim()) {
+              useNotesStore.getState().setActiveScope(session.activeScope);
+              const hydratedDoc = useDocStore.getState();
+              const activeTab = hydratedDoc.tabs.find((t) => t.id === hydratedDoc.activeTabId);
+              if (!activeTab || resolveTabScope(activeTab) !== normalizeNoteScope(session.activeScope)) {
+                hydratedDoc.activateScope(session.activeScope);
+              }
+            } else {
+              const hydratedDoc = useDocStore.getState();
+              const activeTab = hydratedDoc.tabs.find((t) => t.id === hydratedDoc.activeTabId);
+              if (activeTab?.notePath) {
+                useNotesStore.getState().setActiveScope(resolveTabScope(activeTab));
+              }
+            }
           }
         } else if (typeof session.content === 'string') {
           useDocStore.getState().hydrate({
@@ -112,7 +135,7 @@ export function useSessionPersistence() {
       void persistActiveAndSession();
     }, 650);
     return () => window.clearTimeout(timer);
-  }, [tabs, activeTabId]);
+  }, [tabs, activeTabId, activeScope]);
 
   useEffect(() => {
     const onUnload = () => {

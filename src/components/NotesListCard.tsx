@@ -44,12 +44,9 @@ export function NotesListCard({
   }, [activeNotePath, activeScratchId]);
 
   const scopedNotes = useMemo(() => {
-    const visibleProjects = projects.filter((p) => !p.hidden);
     let list: NoteMeta[] = [];
-    if (activeScope === 'general') {
+    if (activeScope === 'general' || activeScope === 'all') {
       list = generalNotes;
-    } else if (activeScope === 'all') {
-      list = [...generalNotes, ...visibleProjects.flatMap((p) => p.notes)];
     } else if (activeScope.startsWith('project:')) {
       const slug = activeScope.slice('project:'.length);
       list = projects.find((p) => p.slug === slug)?.notes ?? [];

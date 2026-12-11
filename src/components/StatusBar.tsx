@@ -28,7 +28,9 @@ export function StatusBar({ onClickGoToLine }: StatusBarProps) {
   return (
     <footer className="statusbar">
       <span className={!backendOnline || dirty ? 'status-dirty' : 'status-saved'}>{statusLabel}</span>
-      {projectSlug && <span className="status-project">{projectSlug}</span>}
+      {projectSlug && (
+        <span className="status-project">{projectSlug === '_general' ? 'ภาพรวม' : projectSlug}</span>
+      )}
 
       <button type="button" className="status-btn" title="คลิกเพื่อไปที่บรรทัด (Ctrl+G)" onClick={onClickGoToLine}>
         Ln {cursor.line}, Col {cursor.column}

@@ -6,6 +6,7 @@ export interface SavedTab {
   title: string;
   notePath: string | null;
   projectSlug: string | null;
+  scope?: string | null;
   content: string;
   dirty: boolean;
   lineEnding?: LineEnding;
@@ -15,6 +16,7 @@ export interface SessionState {
   // v2 multi-tab session
   tabs?: SavedTab[];
   activeTabId?: string | null;
+  activeScope?: string | null;
   // v1 legacy single-doc fields kept compatible for graceful migration & tests
   content?: string;
   filePath?: string | null;

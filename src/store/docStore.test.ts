@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { useDocStore } from './docStore';
+import { resolveTabScope, useDocStore } from './docStore';
 
 describe('docStore.hydrate', () => {
   beforeEach(() => {
@@ -52,16 +52,18 @@ describe('docStore.hydrate', () => {
     expect(useDocStore.getState().notePath).toBeNull();
   });
 
-  it('supports multi-tab open, switch, rename sync, and close', () => {
+  it('supports multi-tab open, switch, rename sync, and close within same scope', () => {
     const store = useDocStore.getState();
     store.openNoteTab({ path: 'projects/Inbox/notes/a.md', name: 'a', projectSlug: 'Inbox' }, 'AAA');
-    store.openNoteTab({ path: 'projects/Work/notes/b.md', name: 'b', projectSlug: 'Work' }, 'BBB');
-    expect(useDocStore.getState().tabs).toHaveLength(2);
+    store.openNoteTab({ path: 'projects/Inbox/notes/b.md', name: 'b', projectSlug: 'Inbox' }, 'BBB');
+    const inboxTabs = () =>
+      useDocStore.getState().tabs.filter((t) => resolveTabScope(t) === 'project:Inbox');
+    expect(inboxTabs()).toHaveLength(2);
     expect(useDocStore.getState().content).toBe('BBB');
 
     // Reopening already-open note activates existing tab without duplicating
     useDocStore.getState().openNoteTab({ path: 'projects/Inbox/notes/a.md', name: 'a', projectSlug: 'Inbox' }, 'AAA');
-    expect(useDocStore.getState().tabs).toHaveLength(2);
+    expect(inboxTabs()).toHaveLength(2);
     expect(useDocStore.getState().content).toBe('AAA');
 
     // Sync rename updates tab path & title
@@ -72,9 +74,63 @@ describe('docStore.hydrate', () => {
     });
     expect(useDocStore.getState().notePath).toBe('projects/Inbox/notes/a2.md');
 
-    // Close active tab falls back cleanly to remaining tab
+    // Close active tab falls back cleanly to remaining tab in same scope
     useDocStore.getState().closeTab(useDocStore.getState().activeTabId);
-    expect(useDocStore.getState().tabs).toHaveLength(1);
+    expect(inboxTabs()).toHaveLength(1);
     expect(useDocStore.getState().content).toBe('BBB');
+  });
+
+  it('isolates tabs per scope and preserves active tab across scope switches', () => {
+    const store = useDocStore.getState();
+    store.openNoteTab({ path: 'projects/Alpha/notes/a1.md', name: 'a1', projectSlug: 'Alpha' }, 'A1');
+    store.openNoteTab({ path: 'projects/Alpha/notes/a2.md', name: 'a2', projectSlug: 'Alpha' }, 'A2');
+    store.openNoteTab({ path: 'projects/Beta/notes/b1.md', name: 'b1', projectSlug: 'Beta' }, 'B1');
+
+    // Switching back to Alpha restores a2 (remembered active tab)
+    expect(useDocStore.getState().activateScope('project:Alpha')).toBe(true);
+    expect(useDocStore.getState().notePath).toBe('projects/Alpha/notes/a2.md');
+
+    // Switching to a scope with no tabs creates an empty scoped tab and returns false
+    expect(useDocStore.getState().activateScope('project:Gamma')).toBe(false);
+    expect(useDocStore.getState().notePath).toBeNull();
+    expect(useDocStore.getState().content).toBe('');
+
+    // Switching back to Beta restores b1
+    expect(useDocStore.getState().activateScope('project:Beta')).toBe(true);
+    expect(useDocStore.getState().notePath).toBe('projects/Beta/notes/b1.md');
+  });
+
+  it('keeps other scopes untouched when closing tabs in one scope', () => {
+    const store = useDocStore.getState();
+    store.openNoteTab({ path: 'projects/Alpha/notes/a1.md', name: 'a1', projectSlug: 'Alpha' }, 'A1');
+    store.openNoteTab({ path: 'projects/Alpha/notes/a2.md', name: 'a2', projectSlug: 'Alpha' }, 'A2');
+    store.openNoteTab({ path: 'projects/Beta/notes/b1.md', name: 'b1', projectSlug: 'Beta' }, 'B1');
+
+    const a1Id = useDocStore.getState().tabs.find((t) => t.notePath === 'projects/Alpha/notes/a1.md')!.id;
+    useDocStore.getState().closeOtherTabs(a1Id);
+
+    const remainingPaths = useDocStore
+      .getState()
+      .tabs.filter((t) => t.notePath !== null)
+      .map((t) => t.notePath);
+    expect(remainingPaths).toEqual(['projects/Alpha/notes/a1.md', 'projects/Beta/notes/b1.md']);
+
+    // Closing the only tab in Alpha creates an empty Alpha tab without touching Beta
+    useDocStore.getState().closeTab(a1Id);
+    const tabsAfter = useDocStore.getState().tabs;
+    expect(tabsAfter.some((t) => t.notePath === 'projects/Beta/notes/b1.md')).toBe(true);
+    expect(useDocStore.getState().notePath).toBeNull();
+  });
+
+  it('migrates tab scope and activeTabByScope on syncProjectSlug', () => {
+    const store = useDocStore.getState();
+    store.openNoteTab({ path: 'projects/OldName/notes/n1.md', name: 'n1', projectSlug: 'OldName' }, 'hello');
+    useDocStore.getState().syncProjectSlug('OldName', 'NewName');
+
+    const state = useDocStore.getState();
+    expect(state.projectSlug).toBe('NewName');
+    expect(state.notePath).toBe('projects/NewName/notes/n1.md');
+    expect(state.activeTabByScope['project:NewName']).toBe(state.activeTabId);
+    expect(state.activeTabByScope['project:OldName']).toBeUndefined();
   });
 });
