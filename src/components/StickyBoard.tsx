@@ -13,6 +13,7 @@ import {
 import {
   apiGetBoard,
   apiSaveBoard,
+  formatErrorMessage,
   type BoardAttachment,
   type BoardCard,
   type BoardData,
@@ -93,7 +94,8 @@ export function StickyBoard({
         cards: Array.isArray(data.cards) ? data.cards : [],
         customColors: Array.isArray(data.customColors) ? data.customColors : []
       });
-    } catch {
+    } catch (err) {
+      console.error('[StickyBoard] load board failed:', err);
       setBoard(DEFAULT_BOARD);
     } finally {
       setLoading(false);
@@ -115,8 +117,9 @@ export function StickyBoard({
       setBoard(next);
       try {
         await apiSaveBoard(effectiveScope, next);
-      } catch {
-        onNotice('บันทึกกระดานไม่สำเร็จ');
+      } catch (err) {
+        console.error('[StickyBoard] save board failed:', err);
+        onNotice(formatErrorMessage(err, 'บันทึกกระดานไม่สำเร็จ'));
       }
     },
     [effectiveScope, onNotice]

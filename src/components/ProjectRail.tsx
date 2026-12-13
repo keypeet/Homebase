@@ -13,7 +13,7 @@ import {
   Settings,
   Sun
 } from 'lucide-react';
-import { getProjectRepoPaths, type ProjectMeta } from '../lib/api';
+import { formatErrorMessage, getProjectRepoPaths, type ProjectMeta } from '../lib/api';
 import { flushNoteWrites } from '../lib/noteService';
 import { useDocStore } from '../store/docStore';
 import { useNotesStore } from '../store/notesStore';
@@ -90,6 +90,9 @@ export function ProjectRail({ section, onSelectSection, onOpenSearch, onNotice }
       } else {
         onNotice('สร้างโปรเจคไม่สำเร็จ (อาจมีชื่อซ้ำ)');
       }
+    } catch (err) {
+      console.error('[ProjectRail] create project failed:', err);
+      onNotice(formatErrorMessage(err, 'สร้างโปรเจคไม่สำเร็จ (อาจมีชื่อซ้ำ)'));
     } finally {
       setSavingProject(false);
     }
@@ -114,8 +117,9 @@ export function ProjectRail({ section, onSelectSection, onOpenSearch, onNotice }
       useDocStore.getState().syncProjectSlug(editingProject.slug, updated.slug);
       setEditingProject(null);
       onNotice(`บันทึกการแก้ไข "${updated.name}" แล้ว`);
-    } catch {
-      onNotice('แก้ไขโปรเจคไม่สำเร็จ (อาจมีชื่อซ้ำ)');
+    } catch (err) {
+      console.error('[ProjectRail] edit project failed:', err);
+      onNotice(formatErrorMessage(err, 'แก้ไขโปรเจคไม่สำเร็จ (อาจมีชื่อซ้ำ)'));
     } finally {
       setSavingProject(false);
     }

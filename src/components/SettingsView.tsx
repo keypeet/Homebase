@@ -37,6 +37,7 @@ import {
   apiSmartSync,
   apiUnregisterNightlyTask,
   apiUpsertContact,
+  formatErrorMessage,
   getProjectRepoPaths,
   type AiEffortLevel,
   type AiRoleConfig,
@@ -1303,8 +1304,9 @@ export function SettingsView({ onNotice }: SettingsViewProps) {
               useDocStore.getState().syncProjectSlug(editingProject.slug, updated.slug);
               setEditingProject(null);
               onNotice(`บันทึกการแก้ไข "${updated.name}" แล้ว`);
-            } catch {
-              onNotice('แก้ไขโปรเจคไม่สำเร็จ (อาจมีชื่อซ้ำ)');
+            } catch (err) {
+              console.error('[SettingsView] edit project failed:', err);
+              onNotice(formatErrorMessage(err, 'แก้ไขโปรเจคไม่สำเร็จ (อาจมีชื่อซ้ำ)'));
             } finally {
               setSavingProject(false);
             }

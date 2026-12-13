@@ -7,8 +7,10 @@ import mimetypes
 import os
 import subprocess
 import sys
+import time
 import urllib.error
 import uuid
+from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
@@ -283,10 +285,56 @@ def _pick_folder_native(initial_path: str | None = None) -> str | None:
     return stdout or None
 
 
+_APP_ERROR_LOG_MAX_BYTES = 1_000_000
+
+
+def _log_app_error(data_root: Path, source: str, exc: BaseException | str) -> None:
+    """Append concise boundary errors to <dataRoot>/logs/app-errors.log and stderr."""
+    detail = " ".join(str(exc).splitlines()).strip() or exc.__class__.__name__
+    line = f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] [{source}] {detail}"
+    print(line, file=sys.stderr)
+    try:
+        log_path = data_root / "logs" / "app-errors.log"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        if log_path.exists() and log_path.stat().st_size > _APP_ERROR_LOG_MAX_BYTES:
+            rotated = log_path.with_name("app-errors.log.1")
+            if rotated.exists():
+                rotated.unlink()
+            log_path.replace(rotated)
+        with open(log_path, "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+    except OSError:
+        pass
+
+
+def _latest_mtime(directory: Path, pattern: str) -> float:
+    latest = 0.0
+    try:
+        for path in directory.glob(pattern):
+            if path.is_file():
+                latest = max(latest, path.stat().st_mtime)
+    except OSError:
+        pass
+    return round(latest, 3)
+
+
+def _file_mtime(path: Path) -> float:
+    try:
+        if path.is_file():
+            return round(path.stat().st_mtime, 3)
+    except OSError:
+        pass
+    return 0.0
+
+
 def create_app(data_root: Path | None = None) -> FastAPI:
     storage = WorkspaceStorage(data_root or config.default_data_root())
     app = FastAPI(title="Homebase Local API", version="2.0.0")
     app.state.storage = storage
+    started_at = round(time.time(), 3)
+    server_pid = os.getpid()
+    code_mtime = _latest_mtime(Path(__file__).resolve().parent, "*.py")
+    dist_mtime = _file_mtime(config.dist_dir() / "index.html")
 
     app.add_middleware(
         CORSMiddleware,
@@ -307,6 +355,10 @@ def create_app(data_root: Path | None = None) -> FastAPI:
         return {
             "status": "ok",
             "version": "2.0.0",
+            "pid": server_pid,
+            "startedAt": started_at,
+            "codeMtime": code_mtime,
+            "distMtime": dist_mtime,
             "dataRoot": str(storage.root),
             "wordsegEngine": wordseg.active_engine(),
             "legacyNotesAvailable": legacy_dir.is_dir(),
@@ -561,7 +613,7 @@ def create_app(data_root: Path | None = None) -> FastAPI:
     @app.post("/api/sync/smart")
     def smart_sync(body: SmartSyncBody) -> dict:
         try:
-            return storage.smart_sync(
+            res = storage.smart_sync(
                 scope=body.scope,
                 force=body.force,
                 provider=body.provider,
@@ -570,7 +622,20 @@ def create_app(data_root: Path | None = None) -> FastAPI:
                 run_ai=body.runAi,
                 include_repo_context=body.includeRepoContext,
             )
+            unavail = [
+                r.get("scope", "")
+                for r in (res.get("results") or [])
+                if r.get("status") == "ai_unavailable"
+            ]
+            if unavail:
+                _log_app_error(
+                    storage.root,
+                    "sync.smart",
+                    f"AI unavailable for scopes={','.join(unavail)}",
+                )
+            return res
         except ValueError as exc:
+            _log_app_error(storage.root, "sync.smart", exc)
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/nightly/status")
@@ -578,6 +643,7 @@ def create_app(data_root: Path | None = None) -> FastAPI:
         try:
             task_status = nightly.get_task_status()
         except RuntimeError as exc:
+            _log_app_error(storage.root, "nightly.status", exc)
             task_status = {"supported": True, "registered": False, "error": str(exc)}
         return {
             "health": nightly.read_health(storage.root),
@@ -595,6 +661,13 @@ def create_app(data_root: Path | None = None) -> FastAPI:
             force=payload.force,
             trigger="manual",
         )
+        if health.get("status") == "error" or health.get("failedSteps"):
+            _log_app_error(
+                storage.root,
+                "nightly.run",
+                f"status={health.get('status')} failed={health.get('failedSteps')} "
+                f"msg={health.get('message', '')}",
+            )
         return {
             "health": health,
             "logTail": nightly.read_log_tail(storage.root),
@@ -617,8 +690,10 @@ def create_app(data_root: Path | None = None) -> FastAPI:
                 time_str, run_at_logon=run_at_logon
             )
         except ValueError as exc:
+            _log_app_error(storage.root, "nightly.register", exc)
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except RuntimeError as exc:
+            _log_app_error(storage.root, "nightly.register", exc)
             raise HTTPException(status_code=501, detail=str(exc)) from exc
         storage.update_settings(
             {"sync": {"schedule": {"enabled": True, "time": time_str, "runAtLogon": run_at_logon}}}
@@ -630,6 +705,7 @@ def create_app(data_root: Path | None = None) -> FastAPI:
         try:
             task_status = nightly.unregister_scheduled_task()
         except RuntimeError as exc:
+            _log_app_error(storage.root, "nightly.unregister", exc)
             raise HTTPException(status_code=500, detail=str(exc)) from exc
         storage.update_settings({"sync": {"schedule": {"enabled": False}}})
         return {"task": task_status}
@@ -677,6 +753,7 @@ def create_app(data_root: Path | None = None) -> FastAPI:
                 keep_weekly=body.keepWeekly or int(backup_cfg.get("keepWeekly", 4)),
             )
         except (FileNotFoundError, ValueError) as exc:
+            _log_app_error(storage.root, "backup.run", exc)
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/backup/status")
@@ -1375,9 +1452,11 @@ def create_app(data_root: Path | None = None) -> FastAPI:
             picked = _pick_folder_native(body.initialPath if body else None)
             return {"path": picked, "cancelled": picked is None}
         except RuntimeError as exc:
+            _log_app_error(storage.root, "system.pick_folder", exc)
             status = 501 if os.name != "nt" else 500
             raise HTTPException(status_code=status, detail=str(exc)) from exc
         except (subprocess.SubprocessError, OSError) as exc:
+            _log_app_error(storage.root, "system.pick_folder", exc)
             raise HTTPException(status_code=500, detail=str(exc)) from exc
 
     # ---------- Serve built frontend when dist/ exists ----------

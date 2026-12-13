@@ -1,6 +1,6 @@
 import { type FormEvent, type KeyboardEvent, useState } from 'react';
 import { Folder, FolderOpen, FolderPlus, Trash2, X } from 'lucide-react';
-import { apiPickFolder, normalizeRepoPaths } from '../lib/api';
+import { apiPickFolder, formatErrorMessage, normalizeRepoPaths } from '../lib/api';
 
 const EMPTY_FOLDERS: string[] = [];
 
@@ -42,8 +42,9 @@ export function ProjectFormModal({
       if (res.path) {
         setFolders((prev) => normalizeRepoPaths([...prev, res.path as string]));
       }
-    } catch {
-      setPickerError('เปิดหน้าต่างเลือกโฟลเดอร์ไม่สำเร็จ (พิมพ์ path เองได้)');
+    } catch (err) {
+      console.error('[ProjectFormModal] pick folder failed:', err);
+      setPickerError(formatErrorMessage(err, 'เปิดหน้าต่างเลือกโฟลเดอร์ไม่สำเร็จ (พิมพ์ path เองได้)'));
     } finally {
       setPickingFolder(false);
     }

@@ -298,3 +298,31 @@ def test_scratch_scope_isolation_and_folder_picker_endpoint(
     cancelled = client.post("/api/system/pick-folder", json={})
     assert cancelled.status_code == 200
     assert cancelled.json() == {"path": None, "cancelled": True}
+
+
+def test_health_freshness_picker_script_and_error_logger(tmp_path: Path) -> None:
+    import ast
+
+    from app import main as app_main
+
+    data_root = tmp_path / "HomebaseData"
+    app = create_app(data_root=data_root)
+    client = TestClient(app)
+
+    health = client.get("/api/health").json()
+    assert isinstance(health["pid"], int) and health["pid"] > 0
+    assert isinstance(health["startedAt"], (int, float)) and health["startedAt"] > 0
+    assert isinstance(health["codeMtime"], (int, float)) and health["codeMtime"] > 0
+    assert isinstance(health["distMtime"], (int, float))
+
+    preflight_src = app_main._build_folder_picker_script(run_dialog=False)
+    ast.parse(preflight_src)
+    assert "UseDescriptionForTitle" not in preflight_src
+    assert "PICKER_PREFLIGHT_OK" in preflight_src
+
+    app_main._log_app_error(data_root, "unit.test", RuntimeError("boom line1\nline2"))
+    err_log = data_root / "logs" / "app-errors.log"
+    assert err_log.is_file()
+    log_text = err_log.read_text(encoding="utf-8")
+    assert "[unit.test]" in log_text
+    assert "boom line1 line2" in log_text

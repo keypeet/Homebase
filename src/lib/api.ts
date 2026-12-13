@@ -479,10 +479,19 @@ export interface SearchHit {
 export interface HealthInfo {
   status: string;
   version: string;
+  pid?: number;
+  startedAt?: number;
+  codeMtime?: number;
+  distMtime?: number;
   dataRoot: string;
   legacyNotesAvailable: boolean;
   legacyNotesPath: string;
   modules: Record<string, string>;
+}
+
+export function formatErrorMessage(err: unknown, fallback: string): string {
+  const detail = err instanceof Error ? err.message.trim() : '';
+  return detail && detail !== fallback ? `${fallback}: ${detail}` : fallback;
 }
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {

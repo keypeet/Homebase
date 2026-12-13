@@ -21,6 +21,7 @@ import {
   apiRefreshProfile,
   apiRunNightly,
   apiSmartSync,
+  formatErrorMessage,
   type BoardAttachment,
   type InsightsDoc,
   type InterestsTimelineResponse,
@@ -99,7 +100,8 @@ export function InsightsView({
       ]);
       setMeetings(mRes.items || []);
       setKnowledge(kRes.items || []);
-    } catch {
+    } catch (err) {
+      console.error('[InsightsView] load meetings/knowledge failed:', err);
       setMeetings([]);
       setKnowledge([]);
     }
@@ -128,8 +130,9 @@ export function InsightsView({
         } else {
           setSyncBanner(`ไม่พบการเปลี่ยนแปลง (${skippedCount} ขอบเขต · 0 tokens)`);
         }
-      } catch {
-        setSyncBanner('ไม่สามารถเชื่อมต่อ Smart Sync ได้');
+      } catch (err) {
+        console.error('[InsightsView] smart sync failed:', err);
+        setSyncBanner(formatErrorMessage(err, 'ไม่สามารถเชื่อมต่อ Smart Sync ได้'));
       } finally {
         setSyncing(false);
       }
@@ -160,7 +163,8 @@ export function InsightsView({
       if (tlRes.year && !selectedYear) {
         setSelectedYear(tlRes.year);
       }
-    } catch {
+    } catch (err) {
+      console.error('[InsightsView] load personal brain failed:', err);
       setTimelineData(null);
       setLivingProfile(null);
     } finally {
@@ -184,8 +188,9 @@ export function InsightsView({
         setTimelineData(tlRes);
       }
       onNotice('อัปเดตไทม์ไลน์ความสนใจและ Living Profile แล้ว');
-    } catch {
-      onNotice('ไม่สามารถอัปเดต Living Profile ได้');
+    } catch (err) {
+      console.error('[InsightsView] refresh profile failed:', err);
+      onNotice(formatErrorMessage(err, 'ไม่สามารถอัปเดต Living Profile ได้'));
     } finally {
       setProfileRefreshing(false);
     }

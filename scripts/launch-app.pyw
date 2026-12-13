@@ -5,6 +5,7 @@ launches and stoppable via `--stop`), and opens Edge or Chrome in an isolated
 frameless `--app` window without blocking on Edge's multi-process handoff.
 """
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -32,13 +33,78 @@ def _venv_pythonw() -> str:
     return sys.executable
 
 
-def _health_ok(host: str, port: int) -> bool:
+def _fetch_health(host: str, port: int) -> dict | None:
     url = f"http://{host}:{port}/api/health"
     try:
-        with urllib.request.urlopen(url, timeout=0.5) as resp:
-            return resp.status == 200
+        with urllib.request.urlopen(url, timeout=0.8) as resp:
+            if resp.status != 200:
+                return None
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            if isinstance(data, dict) and data.get("status") == "ok":
+                return data
+            return None
     except (OSError, urllib.error.URLError, ValueError):
-        return False
+        return None
+
+
+def _health_ok(host: str, port: int) -> bool:
+    return _fetch_health(host, port) is not None
+
+
+def _disk_mtimes() -> tuple[float, float]:
+    code_mtime = 0.0
+    app_dir = BACKEND_DIR / "app"
+    if app_dir.is_dir():
+        for py_file in app_dir.glob("*.py"):
+            try:
+                code_mtime = max(code_mtime, py_file.stat().st_mtime)
+            except OSError:
+                pass
+    dist_index = ROOT / "dist" / "index.html"
+    dist_mtime = 0.0
+    try:
+        if dist_index.is_file():
+            dist_mtime = dist_index.stat().st_mtime
+    except OSError:
+        pass
+    return code_mtime, dist_mtime
+
+
+def _is_server_stale(health: dict) -> bool:
+    code_mtime, dist_mtime = _disk_mtimes()
+    srv_code = health.get("codeMtime")
+    srv_dist = health.get("distMtime")
+    if srv_code is None:
+        return True
+    if code_mtime > float(srv_code) + 0.5:
+        return True
+    if dist_mtime > 0 and (srv_dist is None or dist_mtime > float(srv_dist) + 0.5):
+        return True
+    return False
+
+
+def _port_listener_pid(port: int) -> int | None:
+    if os.name != "nt":
+        return None
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        proc = subprocess.run(
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-Command",
+                f"(Get-NetTCPConnection -LocalPort {int(port)} -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty OwningProcess)",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            creationflags=flags,
+            check=False,
+        )
+        raw = (proc.stdout or "").strip()
+        return int(raw) if raw.isdigit() else None
+    except (subprocess.SubprocessError, OSError, ValueError):
+        return None
 
 
 def _find_app_browser() -> str | None:
@@ -60,34 +126,58 @@ def _find_app_browser() -> str | None:
     return None
 
 
-def stop_server() -> int:
-    if not PID_FILE.is_file():
-        return 0
-    try:
-        pid = int(PID_FILE.read_text(encoding="utf-8").strip())
-    except ValueError:
-        PID_FILE.unlink(missing_ok=True)
-        return 0
+def _kill_pid(pid: int) -> None:
+    if pid <= 0:
+        return
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     if os.name == "nt":
         subprocess.run(
             ["taskkill", "/F", "/T", "/PID", str(pid)],
             capture_output=True,
             creationflags=flags,
+            check=False,
         )
     else:
         try:
             os.kill(pid, 15)
         except OSError:
             pass
+
+
+def stop_server(port: int = DEFAULT_PORT) -> int:
+    pids: list[int] = []
+    health = _fetch_health("127.0.0.1", port)
+    if health and isinstance(health.get("pid"), int):
+        pids.append(int(health["pid"]))
+    if PID_FILE.is_file():
+        try:
+            pids.append(int(PID_FILE.read_text(encoding="utf-8").strip()))
+        except ValueError:
+            pass
+    listener_pid = _port_listener_pid(port)
+    if listener_pid:
+        pids.append(listener_pid)
+
+    seen: set[int] = set()
+    for pid in pids:
+        if pid not in seen:
+            seen.add(pid)
+            _kill_pid(pid)
+
     PID_FILE.unlink(missing_ok=True)
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline and _health_ok("127.0.0.1", port):
+        time.sleep(0.15)
     return 0
 
 
-def start_server(port: int, data_dir: str = "") -> bool:
-    """Start the local FastAPI backend if needed. Returns True if spawned here."""
-    if _health_ok("127.0.0.1", port):
-        return False
+def start_server(port: int, data_dir: str = "", restart: bool = False) -> bool:
+    """Start or restart the local FastAPI backend if missing or stale. Returns True if spawned."""
+    health = _fetch_health("127.0.0.1", port)
+    if health is not None:
+        if not restart and not _is_server_stale(health):
+            return False
+        stop_server(port)
 
     APP_DATA_DIR.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
@@ -152,11 +242,12 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Launch Homebase as a Windows desktop app.")
     ap.add_argument("--port", type=int, default=DEFAULT_PORT, help="server port (default: 4985)")
     ap.add_argument("--data-dir", default="", help="override Homebase data directory")
+    ap.add_argument("--restart", action="store_true", help="force restart running backend")
     ap.add_argument("--stop", action="store_true", help="stop the background server")
     args = ap.parse_args(argv)
     if args.stop:
-        return stop_server()
-    start_server(args.port, args.data_dir)
+        return stop_server(args.port)
+    start_server(args.port, args.data_dir, restart=args.restart)
     open_app_window(args.port)
     return 0
 
