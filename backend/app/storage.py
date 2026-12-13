@@ -17,7 +17,19 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from . import asr, db, diarize, knowledge, ocr, privacy, summarize, terms, voiceprint, watcher
+from . import (
+    asr,
+    db,
+    diarize,
+    knowledge,
+    ocr,
+    privacy,
+    repo_context,
+    summarize,
+    terms,
+    voiceprint,
+    watcher,
+)
 
 NOTE_EXT = ".md"
 HISTORY_DIR = ".history"
@@ -78,6 +90,20 @@ DEFAULT_SETTINGS = {
         "defaultMeetingVisibility": "local_only",
         "redactPiiOnCloud": True,
     },
+    "sync": {
+        "autoSyncEnabled": True,
+        "schedule": {
+            "enabled": False,
+            "time": "05:00",
+            "runAtLogon": True,
+            "steps": {
+                "scanRepos": True,
+                "aiInsights": True,
+                "refreshProfile": True,
+                "backup": False,
+            },
+        },
+    },
 }
 
 DEFAULT_BOARD = {
@@ -92,6 +118,30 @@ DEFAULT_BOARD = {
 }
 
 CLI_CANDIDATES = summarize.PROVIDER_CATALOG
+_UNSET = object()
+
+
+def _normalize_repo_paths(
+    repo_paths: list[str] | None = None,
+    repo_path: str | None = None,
+) -> list[str]:
+    candidates: list[str] = []
+    if isinstance(repo_paths, list):
+        candidates.extend(str(item) for item in repo_paths if item is not None)
+    if isinstance(repo_path, str):
+        candidates.append(repo_path)
+    result: list[str] = []
+    seen: set[str] = set()
+    for raw in candidates:
+        cleaned = raw.strip()
+        if not cleaned:
+            continue
+        key = cleaned.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append(cleaned)
+    return result
 
 
 def sanitize_name(name: str, fallback: str = "untitled") -> str:
@@ -289,17 +339,24 @@ class WorkspaceStorage:
             "name": slug,
             "createdAt": _file_created_ms(project_dir),
             "repoPath": None,
+            "repoPaths": [],
             "glossary": [],
             "hidden": False,
             "defaultVisibility": "local_only",
         }
         loaded = _read_json(meta_path, None)
         if isinstance(loaded, dict):
+            raw_paths = loaded.get("repoPaths")
+            paths = _normalize_repo_paths(
+                raw_paths if isinstance(raw_paths, list) else None,
+                loaded.get("repoPath") if not isinstance(raw_paths, list) else None,
+            )
             base.update(
                 {
                     "name": str(loaded.get("name") or slug),
                     "createdAt": int(loaded.get("createdAt") or base["createdAt"]),
-                    "repoPath": loaded.get("repoPath") or None,
+                    "repoPath": paths[0] if paths else None,
+                    "repoPaths": paths,
                     "glossary": list(loaded.get("glossary") or []),
                     "hidden": bool(loaded.get("hidden", False)),
                     "defaultVisibility": privacy.normalize_visibility(
@@ -317,6 +374,7 @@ class WorkspaceStorage:
         name: str,
         *,
         repo_path: str | None = None,
+        repo_paths: list[str] | None = None,
         glossary: list[str] | None = None,
         hidden: bool = False,
         default_visibility: str | None = None,
@@ -327,8 +385,10 @@ class WorkspaceStorage:
         meta = self._read_project_meta(project_dir)
         meta["slug"] = slug
         meta["name"] = name.strip() or slug
-        if repo_path is not None:
-            meta["repoPath"] = repo_path.strip() or None
+        if repo_paths is not None or repo_path is not None:
+            paths = _normalize_repo_paths(repo_paths, repo_path)
+            meta["repoPaths"] = paths
+            meta["repoPath"] = paths[0] if paths else None
         if glossary is not None:
             meta["glossary"] = [g.strip() for g in glossary if g.strip()]
         meta["hidden"] = bool(hidden)
@@ -499,6 +559,7 @@ class WorkspaceStorage:
                         "path": self._rel(entry),
                         "createdAt": meta["createdAt"],
                         "repoPath": meta.get("repoPath"),
+                        "repoPaths": list(meta.get("repoPaths") or []),
                         "glossary": meta.get("glossary", []),
                         "hidden": bool(meta.get("hidden", False)),
                         "defaultVisibility": meta.get("defaultVisibility", "local_only"),
@@ -519,6 +580,7 @@ class WorkspaceStorage:
         name: str,
         *,
         repo_path: str | None = None,
+        repo_paths: list[str] | None = None,
         glossary: list[str] | None = None,
         hidden: bool = False,
         default_visibility: str | None = None,
@@ -527,6 +589,7 @@ class WorkspaceStorage:
             meta = self._create_project_unlocked(
                 name,
                 repo_path=repo_path,
+                repo_paths=repo_paths,
                 glossary=glossary,
                 hidden=hidden,
                 default_visibility=default_visibility,
@@ -538,6 +601,7 @@ class WorkspaceStorage:
                 "path": self._rel(project_dir),
                 "createdAt": meta["createdAt"],
                 "repoPath": meta.get("repoPath"),
+                "repoPaths": list(meta.get("repoPaths") or []),
                 "glossary": meta.get("glossary", []),
                 "hidden": bool(meta.get("hidden", False)),
                 "defaultVisibility": meta.get("defaultVisibility", "local_only"),
@@ -549,7 +613,8 @@ class WorkspaceStorage:
         slug: str,
         *,
         name: str | None = None,
-        repo_path: str | None = None,
+        repo_path: str | None | object = _UNSET,
+        repo_paths: list[str] | None | object = _UNSET,
         glossary: list[str] | None = None,
         hidden: bool | None = None,
         default_visibility: str | None = None,
@@ -572,8 +637,15 @@ class WorkspaceStorage:
                     meta["slug"] = next_slug
                 meta["name"] = name.strip()
 
-            if repo_path is not None:
-                meta["repoPath"] = repo_path.strip() or None
+            if repo_paths is not _UNSET:
+                paths = _normalize_repo_paths(repo_paths if isinstance(repo_paths, list) else None)
+                meta["repoPaths"] = paths
+                meta["repoPath"] = paths[0] if paths else None
+            elif repo_path is not _UNSET:
+                raw_path = repo_path if isinstance(repo_path, str) else None
+                paths = _normalize_repo_paths(None, raw_path)
+                meta["repoPaths"] = paths
+                meta["repoPath"] = paths[0] if paths else None
             if glossary is not None:
                 meta["glossary"] = [g.strip() for g in glossary if g.strip()]
             if hidden is not None:
@@ -582,6 +654,8 @@ class WorkspaceStorage:
                 meta["defaultVisibility"] = privacy.normalize_visibility(default_visibility)
 
             self._write_project_meta(target_dir, meta)
+            if target_dir.name != slug:
+                self._rewrite_scratch_scopes(f"project:{slug}", f"project:{target_dir.name}")
             self.rebuild_index()
             for proj in self.list_projects(include_hidden=True):
                 if proj["slug"] == target_dir.name:
@@ -594,6 +668,7 @@ class WorkspaceStorage:
             if not project_dir.is_dir():
                 return
             shutil.rmtree(project_dir)
+            self._rewrite_scratch_scopes(f"project:{slug}", "general")
             with self._connect() as conn:
                 db.delete_project_index(conn, slug)
 
@@ -835,24 +910,61 @@ class WorkspaceStorage:
 
     # ---------- Scratches (excluded from source_hash & AI Insights) ----------
 
+    def _scratch_meta_path(self) -> Path:
+        return self.scratch_root / "meta.json"
+
+    def _read_scratch_meta(self) -> dict[str, dict]:
+        loaded = _read_json(self._scratch_meta_path(), {})
+        return loaded if isinstance(loaded, dict) else {}
+
+    def _write_scratch_meta(self, meta: dict[str, dict]) -> None:
+        _atomic_write_json(self._scratch_meta_path(), meta)
+
+    def _normalize_scratch_scope(self, scope: str | None) -> str:
+        if not scope or scope.strip() in {"all", "general", "_general"}:
+            return "general"
+        return self._normalize_scope(scope)
+
+    def _rewrite_scratch_scopes(self, old_scope: str, new_scope: str) -> None:
+        meta = self._read_scratch_meta()
+        changed = False
+        for key, entry in list(meta.items()):
+            if isinstance(entry, dict) and entry.get("scope") == old_scope:
+                meta[key] = {**entry, "scope": new_scope}
+                changed = True
+        if changed:
+            self._write_scratch_meta(meta)
+
     def _scratch_file(self, scratch_id: str) -> Path:
         safe = sanitize_name(scratch_id, "")
         if not safe or safe != scratch_id.strip():
             raise ValueError("Invalid scratch id")
         return self.scratch_root / f"{safe}{NOTE_EXT}"
 
-    def list_scratches(self) -> list[dict]:
+    def list_scratches(self, *, scope: str | None = None) -> list[dict]:
         with self._op_lock:
             self.scratch_root.mkdir(parents=True, exist_ok=True)
+            meta = self._read_scratch_meta()
+            filter_scope = (
+                None
+                if scope is None or scope.strip() == "all"
+                else self._normalize_scratch_scope(scope)
+            )
             items: list[dict] = []
             for entry in self.scratch_root.iterdir():
                 if not entry.is_file() or entry.suffix.lower() != NOTE_EXT:
+                    continue
+                raw_entry = meta.get(entry.stem)
+                raw_scope = raw_entry.get("scope") if isinstance(raw_entry, dict) else None
+                item_scope = self._normalize_scratch_scope(raw_scope)
+                if filter_scope is not None and item_scope != filter_scope:
                     continue
                 items.append(
                     {
                         "id": entry.stem,
                         "title": entry.stem,
                         "path": self._rel(entry),
+                        "scope": item_scope,
                         "createdAt": _file_created_ms(entry),
                         "updatedAt": _file_updated_ms(entry),
                     }
@@ -860,16 +972,23 @@ class WorkspaceStorage:
             items.sort(key=lambda item: item["updatedAt"], reverse=True)
             return items
 
-    def create_scratch(self, title: str | None = None, content: str = "") -> dict:
+    def create_scratch(
+        self, title: str | None = None, content: str = "", *, scope: str | None = None
+    ) -> dict:
         with self._op_lock:
             self.scratch_root.mkdir(parents=True, exist_ok=True)
+            norm_scope = self._normalize_scratch_scope(scope)
             stem = sanitize_name(title or f"scratch-{_now_ms()}", "scratch")
             target = self._unique_note_path(self.scratch_root, stem)
             _atomic_write_text(target, content)
+            meta = self._read_scratch_meta()
+            meta[target.stem] = {"scope": norm_scope}
+            self._write_scratch_meta(meta)
             return {
                 "id": target.stem,
                 "title": target.stem,
                 "path": self._rel(target),
+                "scope": norm_scope,
                 "content": content,
                 "createdAt": _file_created_ms(target),
                 "updatedAt": _file_updated_ms(target),
@@ -879,10 +998,14 @@ class WorkspaceStorage:
         target = self._scratch_file(scratch_id)
         if not target.is_file():
             raise FileNotFoundError(scratch_id)
+        meta = self._read_scratch_meta()
+        raw_entry = meta.get(target.stem)
+        raw_scope = raw_entry.get("scope") if isinstance(raw_entry, dict) else None
         return {
             "id": target.stem,
             "title": target.stem,
             "path": self._rel(target),
+            "scope": self._normalize_scratch_scope(raw_scope),
             "content": target.read_text(encoding="utf-8"),
             "createdAt": _file_created_ms(target),
             "updatedAt": _file_updated_ms(target),
@@ -895,17 +1018,30 @@ class WorkspaceStorage:
             target = self._scratch_file(scratch_id)
             if not target.is_file():
                 raise FileNotFoundError(scratch_id)
+            meta = self._read_scratch_meta()
+            raw_entry = meta.get(target.stem)
+            raw_scope = raw_entry.get("scope") if isinstance(raw_entry, dict) else None
+            item_scope = self._normalize_scratch_scope(raw_scope)
             _atomic_write_text(target, content)
             if title and title.strip():
                 next_stem = sanitize_name(title, target.stem)
                 if next_stem != target.stem:
+                    old_stem = target.stem
                     renamed = self._unique_note_path(self.scratch_root, next_stem)
                     target.rename(renamed)
                     target = renamed
+                    existing = meta.pop(old_stem, None)
+                    meta[target.stem] = (
+                        {**existing, "scope": item_scope}
+                        if isinstance(existing, dict)
+                        else {"scope": item_scope}
+                    )
+                    self._write_scratch_meta(meta)
             return {
                 "id": target.stem,
                 "title": target.stem,
                 "path": self._rel(target),
+                "scope": item_scope,
                 "content": content,
                 "createdAt": _file_created_ms(target),
                 "updatedAt": _file_updated_ms(target),
@@ -916,6 +1052,10 @@ class WorkspaceStorage:
             target = self._scratch_file(scratch_id)
             if target.is_file():
                 target.unlink()
+            meta = self._read_scratch_meta()
+            if scratch_id in meta:
+                meta.pop(scratch_id, None)
+                self._write_scratch_meta(meta)
 
     def promote_scratch(
         self,
@@ -2513,7 +2653,61 @@ class WorkspaceStorage:
 
     # ---------- Smart Sync, Provenance & Scope-Isolated Assistant ----------
 
-    def compute_scope_hash(self, scope: str) -> str:
+    def _summarize_repo_context(self, repo_ctx: dict | None) -> list[dict]:
+        if not isinstance(repo_ctx, dict):
+            return []
+        summary: list[dict] = []
+        for repo in repo_ctx.get("repos") or []:
+            if not isinstance(repo, dict):
+                continue
+            commits = repo.get("commits") or []
+            latest = commits[0] if commits and isinstance(commits[0], dict) else None
+            summary.append(
+                {
+                    "path": str(repo.get("path") or ""),
+                    "exists": bool(repo.get("exists", True)),
+                    "branch": str(repo.get("branch") or ""),
+                    "commitCount": len(commits),
+                    "latestCommit": (
+                        f"{latest.get('hash', '')} {latest.get('subject', '')}".strip()
+                        if latest
+                        else ""
+                    ),
+                }
+            )
+        return summary
+
+    def scan_project_repos(self, scope: str = "all") -> dict:
+        """Scan linked folders (git log + README/STATE/AGENTS) read-only for projects in scope."""
+        targets: list[tuple[str, Path, list[str]]] = []
+        with self._op_lock:
+            for sc, sdir in self._list_scope_dirs(scope, include_hidden=False):
+                if not sc.startswith("project:"):
+                    continue
+                meta = self._read_project_meta(sdir)
+                repo_paths = list(meta.get("repoPaths") or [])
+                if repo_paths:
+                    targets.append((sc, sdir, repo_paths))
+
+        scanned_projects = 0
+        scanned_repos = 0
+        missing_repos = 0
+        for _, sdir, repo_paths in targets:
+            snapshot = repo_context.collect_repo_context(repo_paths, max_commits=30)
+            repo_context.save_repo_context(sdir, snapshot)
+            scanned_projects += 1
+            for r in snapshot.get("repos") or []:
+                scanned_repos += 1
+                if not r.get("exists", True):
+                    missing_repos += 1
+
+        return {
+            "scannedProjects": scanned_projects,
+            "scannedRepos": scanned_repos,
+            "missingRepos": missing_repos,
+        }
+
+    def compute_scope_hash(self, scope: str, *, include_repo_context: bool = False) -> str:
         """Compute deterministic SHA-256 over notes, confirmed meeting summaries, and knowledge."""
         norm = self._normalize_scope(scope)
         sdir = self._scope_dir(norm)
@@ -2565,6 +2759,11 @@ class WorkspaceStorage:
                 }
                 h.update(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8"))
 
+        if include_repo_context and norm.startswith("project:"):
+            repo_ctx = repo_context.load_repo_context(sdir)
+            if isinstance(repo_ctx, dict) and repo_ctx.get("contentHash"):
+                h.update(f"repo:{repo_ctx['contentHash']}\n".encode())
+
         return h.hexdigest()
 
     def smart_sync(
@@ -2575,6 +2774,8 @@ class WorkspaceStorage:
         provider: str | None = None,
         model: str | None = None,
         effort: str | None = None,
+        run_ai: bool = False,
+        include_repo_context: bool = False,
     ) -> dict:
         with self._op_lock:
             settings = self.get_settings()
@@ -2582,10 +2783,15 @@ class WorkspaceStorage:
             chosen_provider = provider or ai_cfg.get("provider", "lms")
             chosen_model = model if model is not None else ai_cfg.get("model", "")
             chosen_effort = effort or ai_cfg.get("effort", "medium")
+            redact_pii = bool(settings.get("privacy", {}).get("redactPiiOnCloud", True))
+            scope_entries = list(self._list_scope_dirs(scope, include_hidden=False))
 
-            results: list[dict] = []
-            for sc, sdir in self._list_scope_dirs(scope, include_hidden=False):
-                current_hash = self.compute_scope_hash(sc)
+        results: list[dict] = []
+        for sc, sdir in scope_entries:
+            with self._op_lock:
+                current_hash = self.compute_scope_hash(
+                    sc, include_repo_context=include_repo_context
+                )
                 insights_file = sdir / "insights.json"
                 existing = _read_json(insights_file, None)
                 prev_hash = (
@@ -2593,7 +2799,19 @@ class WorkspaceStorage:
                     if isinstance(existing, dict)
                     else None
                 )
-                if not force and prev_hash == current_hash and isinstance(existing, dict):
+                prev_summary = (
+                    existing.get("summary", {}) if isinstance(existing, dict) else {}
+                )
+                if not isinstance(prev_summary, dict):
+                    prev_summary = {}
+                prev_ai_status = prev_summary.get("aiStatus")
+                already_synced = (
+                    not force
+                    and prev_hash == current_hash
+                    and isinstance(existing, dict)
+                    and (not run_ai or prev_ai_status in {"done", "empty"})
+                )
+                if already_synced:
                     results.append(
                         {
                             "scope": sc,
@@ -2609,45 +2827,132 @@ class WorkspaceStorage:
                 meetings = self.list_meetings(scope=sc, limit=50, offset=0)["items"]
                 knowledge = self.list_knowledge(scope=sc)
                 unread_k = [k for k in knowledge if not k.get("read")]
-
-                provenance = {
-                    "provider": chosen_provider,
-                    "model": chosen_model,
-                    "effort": chosen_effort,
-                    "prompt_version": PROMPT_VERSION,
-                    "generated_at": datetime.now().isoformat(timespec="seconds"),
-                    "source_hash": current_hash,
-                }
-                insights_doc = {
-                    "scope": sc,
-                    "summary": {
-                        "notesCount": len(notes),
-                        "meetingsCount": len(meetings),
-                        "knowledgeCount": len(knowledge),
-                        "unreadKnowledgeCount": len(unread_k),
-                        "recentNoteTitles": [n["name"] for n in notes[:5]],
-                        "recentMeetingSummaries": [
-                            {"id": m["id"], "title": m["title"], "summary": m.get("summary", "")}
-                            for m in meetings[:5]
-                        ],
-                        "recentKnowledgeSummaries": [
-                            {"id": k["id"], "title": k["title"], "summary": k.get("summary", "")}
-                            for k in knowledge[:5]
-                        ],
-                    },
-                    "provenance": provenance,
-                }
-                _atomic_write_json(insights_file, insights_doc)
-                results.append(
-                    {
-                        "scope": sc,
-                        "status": "synced",
-                        "tokensUsed": 1,
-                        "source_hash": current_hash,
-                        "insights": insights_doc,
-                    }
+                repo_ctx = (
+                    repo_context.load_repo_context(sdir)
+                    if sc.startswith("project:")
+                    else None
                 )
-            return {"results": results}
+                repo_summary = self._summarize_repo_context(repo_ctx)
+                scope_label = (
+                    "ภาพรวมทั่วไป (General)"
+                    if sc == "general"
+                    else self._read_project_meta(sdir).get("name", sc)
+                )
+                note_snippets: list[dict] = []
+                if run_ai:
+                    for n in notes[:10]:
+                        snippet = ""
+                        try:
+                            snippet = self.read_note(n["path"])["content"][:600]
+                        except (OSError, ValueError, FileNotFoundError):
+                            snippet = ""
+                        note_snippets.append({**n, "snippet": snippet})
+
+            ai_fields = {
+                "aiStatus": prev_ai_status or "stats_only",
+                "aiError": None,
+                "aiSummary": prev_summary.get("aiSummary", ""),
+                "highlights": list(prev_summary.get("highlights") or []),
+                "pendingTasks": list(prev_summary.get("pendingTasks") or []),
+                "nextActions": list(prev_summary.get("nextActions") or []),
+            }
+            used_model = chosen_model
+            used_provider = chosen_provider
+            status = "synced"
+            tokens_used = 1
+            error_msg: str | None = None
+            recorded_hash = current_hash
+
+            if run_ai:
+                has_content = bool(notes or meetings or knowledge or repo_summary)
+                if not has_content:
+                    ai_fields.update(
+                        {
+                            "aiStatus": "empty",
+                            "aiError": None,
+                            "aiSummary": "ยังไม่มีข้อมูลโน้ต ประชุม ความรู้ หรือโฟลเดอร์งานในขอบเขตนี้",
+                            "highlights": [],
+                            "pendingTasks": [],
+                            "nextActions": [],
+                        }
+                    )
+                    tokens_used = 0
+                else:
+                    try:
+                        ai_out = summarize.summarize_insights(
+                            scope_label,
+                            notes=note_snippets,
+                            meetings=meetings,
+                            knowledge=knowledge,
+                            repo_context=repo_ctx,
+                            provider=chosen_provider,
+                            model=chosen_model,
+                            effort=chosen_effort,
+                            redact_pii=redact_pii,
+                        )
+                        used_model = ai_out.get("usedModel") or chosen_model
+                        used_provider = ai_out.get("provider") or chosen_provider
+                        ai_fields.update(
+                            {
+                                "aiStatus": "done",
+                                "aiError": None,
+                                "aiSummary": ai_out.get("aiSummary", ""),
+                                "highlights": ai_out.get("highlights", []),
+                                "pendingTasks": ai_out.get("pendingTasks", []),
+                                "nextActions": ai_out.get("nextActions", []),
+                            }
+                        )
+                    except summarize.SummarizeUnavailable as exc:
+                        status = "ai_unavailable"
+                        error_msg = str(exc)
+                        tokens_used = 0
+                        recorded_hash = ""
+                        ai_fields["aiStatus"] = "ai_unavailable"
+                        ai_fields["aiError"] = error_msg
+
+            provenance = {
+                "provider": used_provider,
+                "model": used_model,
+                "effort": chosen_effort,
+                "prompt_version": PROMPT_VERSION,
+                "generated_at": datetime.now().isoformat(timespec="seconds"),
+                "source_hash": recorded_hash,
+            }
+            insights_doc = {
+                "scope": sc,
+                "summary": {
+                    "notesCount": len(notes),
+                    "meetingsCount": len(meetings),
+                    "knowledgeCount": len(knowledge),
+                    "unreadKnowledgeCount": len(unread_k),
+                    "recentNoteTitles": [n["name"] for n in notes[:5]],
+                    "recentMeetingSummaries": [
+                        {"id": m["id"], "title": m["title"], "summary": m.get("summary", "")}
+                        for m in meetings[:5]
+                    ],
+                    "recentKnowledgeSummaries": [
+                        {"id": k["id"], "title": k["title"], "summary": k.get("summary", "")}
+                        for k in knowledge[:5]
+                    ],
+                    "repoSummary": repo_summary,
+                    **ai_fields,
+                },
+                "provenance": provenance,
+            }
+            with self._op_lock:
+                _atomic_write_json(insights_file, insights_doc)
+
+            entry = {
+                "scope": sc,
+                "status": status,
+                "tokensUsed": tokens_used,
+                "source_hash": current_hash,
+                "insights": insights_doc,
+            }
+            if error_msg:
+                entry["error"] = error_msg
+            results.append(entry)
+        return {"results": results}
 
     def query_assistant(
         self,

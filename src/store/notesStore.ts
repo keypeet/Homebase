@@ -46,12 +46,13 @@ interface NotesState {
   refresh: () => Promise<void>;
   refreshScratches: () => Promise<void>;
   refreshClosedItems: () => Promise<void>;
-  addProject: (name: string, repoPath?: string | null) => Promise<ProjectMeta | null>;
+  addProject: (name: string, repoPaths?: string[] | string | null) => Promise<ProjectMeta | null>;
   editProject: (
     slug: string,
     patch: {
       name?: string;
       repoPath?: string | null;
+      repoPaths?: string[];
       glossary?: string[];
       hidden?: boolean;
       defaultVisibility?: 'local_only' | 'shareable';
@@ -64,7 +65,7 @@ interface NotesState {
   renameNoteAt: (notePath: string, newTitle: string) => Promise<NoteMeta | null>;
   moveNoteTo: (notePath: string, targetProjectSlug: string) => Promise<NoteMeta | null>;
   removeNote: (notePath: string) => Promise<void>;
-  addScratch: (title?: string, content?: string) => Promise<ScratchDoc | null>;
+  addScratch: (title?: string, content?: string, scope?: string) => Promise<ScratchDoc | null>;
   removeScratch: (scratchId: string) => Promise<void>;
   promoteScratch: (scratchId: string, targetScope: string, title?: string) => Promise<NoteMeta | null>;
   recordClosedItem: (payload: {
@@ -156,10 +157,10 @@ export const useNotesStore = create<NotesState>((set, get) => {
       }
     },
 
-    addProject: (name, repoPath) =>
+    addProject: (name, repoPaths) =>
       enqueueNoteOp(async () => {
         try {
-          const created = await createProject(name, repoPath);
+          const created = await createProject(name, repoPaths);
           await refreshInternal();
           set({ selectedProjectSlug: created.slug, activeScope: `project:${created.slug}` });
           return created;
@@ -258,9 +259,11 @@ export const useNotesStore = create<NotesState>((set, get) => {
         await refreshInternal();
       }),
 
-    addScratch: async (title, content = '') => {
+    addScratch: async (title, content = '', scope) => {
       try {
-        const created = await apiCreateScratch(title, content);
+        const currentScope = get().activeScope;
+        const targetScope = scope ?? (currentScope === 'all' ? 'general' : currentScope);
+        const created = await apiCreateScratch(title, content, targetScope);
         await get().refreshScratches();
         return created;
       } catch (error) {

@@ -177,3 +177,124 @@ def test_default_data_root_fallback_and_env_precedence(tmp_path: Path, monkeypat
 
     monkeypatch.setenv("HOMEBASE_DATA_DIR", str(env_homebase))
     assert config.default_data_root() == env_homebase.resolve()
+
+
+def test_project_multi_folder_and_patch_clearing(tmp_path: Path) -> None:
+    import json
+
+    client = make_client(tmp_path)
+
+    # Create project with multiple folders (including duplicates/whitespace)
+    created = client.post(
+        "/api/projects",
+        json={
+            "name": "Multi Repo",
+            "repoPaths": [" C:\\dev\\alpha ", "C:\\dev\\beta", "c:\\dev\\alpha", ""],
+        },
+    )
+    assert created.status_code == 200
+    body = created.json()
+    assert body["repoPaths"] == ["C:\\dev\\alpha", "C:\\dev\\beta"]
+    assert body["repoPath"] == "C:\\dev\\alpha"
+
+    # Rename-only PATCH preserves repoPaths
+    renamed = client.patch("/api/projects/Multi Repo", json={"name": "Multi Repo V2"})
+    assert renamed.status_code == 200
+    assert renamed.json()["repoPaths"] == ["C:\\dev\\alpha", "C:\\dev\\beta"]
+    assert renamed.json()["repoPath"] == "C:\\dev\\alpha"
+
+    # Update repoPaths (add/remove)
+    updated = client.patch(
+        "/api/projects/Multi Repo V2",
+        json={"repoPaths": ["C:\\dev\\beta", "C:\\dev\\gamma"]},
+    )
+    assert updated.status_code == 200
+    assert updated.json()["repoPaths"] == ["C:\\dev\\beta", "C:\\dev\\gamma"]
+    assert updated.json()["repoPath"] == "C:\\dev\\beta"
+
+    # Clear with repoPaths: []
+    cleared = client.patch("/api/projects/Multi Repo V2", json={"repoPaths": []})
+    assert cleared.status_code == 200
+    assert cleared.json()["repoPaths"] == []
+    assert cleared.json()["repoPath"] is None
+
+    # Set via legacy repoPath then clear with repoPath: null
+    set_single = client.patch(
+        "/api/projects/Multi Repo V2", json={"repoPath": "C:\\dev\\single"}
+    )
+    assert set_single.status_code == 200
+    assert set_single.json()["repoPaths"] == ["C:\\dev\\single"]
+    cleared_null = client.patch("/api/projects/Multi Repo V2", json={"repoPath": None})
+    assert cleared_null.status_code == 200
+    assert cleared_null.json()["repoPaths"] == []
+    assert cleared_null.json()["repoPath"] is None
+
+    # Backward compatibility: legacy project.json with only repoPath
+    legacy_dir = tmp_path / "HomebaseData" / "projects" / "LegacyProj"
+    (legacy_dir / "notes").mkdir(parents=True)
+    (legacy_dir / "project.json").write_text(
+        json.dumps({"slug": "LegacyProj", "name": "LegacyProj", "repoPath": "D:\\legacy"}),
+        encoding="utf-8",
+    )
+    listed = client.get("/api/projects").json()["projects"]
+    legacy = next(p for p in listed if p["slug"] == "LegacyProj")
+    assert legacy["repoPath"] == "D:\\legacy"
+    assert legacy["repoPaths"] == ["D:\\legacy"]
+
+
+def test_scratch_scope_isolation_and_folder_picker_endpoint(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from app import main as app_main
+
+    client = make_client(tmp_path)
+    client.post("/api/projects", json={"name": "MentorOS"})
+
+    s_gen = client.post(
+        "/api/scratches", json={"title": "General Draft", "content": "g"}
+    )
+    assert s_gen.status_code == 200
+    assert s_gen.json()["scope"] == "general"
+
+    s_proj = client.post(
+        "/api/scratches",
+        json={"title": "Mentor Draft", "content": "m", "scope": "project:MentorOS"},
+    )
+    assert s_proj.status_code == 200
+    assert s_proj.json()["scope"] == "project:MentorOS"
+
+    # Filtered listing by scope
+    gen_list = client.get("/api/scratches", params={"scope": "general"}).json()["scratches"]
+    assert [s["title"] for s in gen_list] == ["General Draft"]
+
+    proj_list = client.get("/api/scratches", params={"scope": "project:MentorOS"}).json()[
+        "scratches"
+    ]
+    assert [s["title"] for s in proj_list] == ["Mentor Draft"]
+
+    # Read and rename preserve scope
+    read_proj = client.get("/api/scratches/Mentor Draft").json()
+    assert read_proj["scope"] == "project:MentorOS"
+    updated_proj = client.put(
+        "/api/scratches/Mentor Draft",
+        json={"content": "m2", "title": "Mentor Draft 2"},
+    )
+    assert updated_proj.status_code == 200
+    assert updated_proj.json()["scope"] == "project:MentorOS"
+
+    # Project rename updates scratch scope
+    renamed_proj = client.patch("/api/projects/MentorOS", json={"name": "MentorOS V2"})
+    assert renamed_proj.status_code == 200
+    after_rename = client.get("/api/scratches/Mentor Draft 2").json()
+    assert after_rename["scope"] == "project:MentorOS V2"
+
+    # Native folder picker endpoint (selected & cancelled)
+    monkeypatch.setattr(app_main, "_pick_folder_native", lambda initial=None: "C:\\dev\\picked")
+    picked = client.post("/api/system/pick-folder", json={"initialPath": "C:\\dev"})
+    assert picked.status_code == 200
+    assert picked.json() == {"path": "C:\\dev\\picked", "cancelled": False}
+
+    monkeypatch.setattr(app_main, "_pick_folder_native", lambda initial=None: None)
+    cancelled = client.post("/api/system/pick-folder", json={})
+    assert cancelled.status_code == 200
+    assert cancelled.json() == {"path": None, "cancelled": True}

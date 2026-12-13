@@ -165,7 +165,10 @@ export default function App() {
     async (sc: ScratchMeta) => {
       try {
         const doc = await apiReadScratch(sc.id);
-        openPersistedScratchTab({ id: doc.id, title: doc.title, content: doc.content }, activeScope);
+        openPersistedScratchTab(
+          { id: doc.id, title: doc.title, content: doc.content },
+          doc.scope || sc.scope || activeScope
+        );
         setSection('notes');
         editorRef.current?.focus();
       } catch (error) {
@@ -187,7 +190,8 @@ export default function App() {
   }, [activeScope, openNote, openScratchTab]);
 
   const createPersistedScratch = useCallback(async () => {
-    const created = await useNotesStore.getState().addScratch();
+    const targetScope = activeScope === 'all' ? 'general' : activeScope;
+    const created = await useNotesStore.getState().addScratch(undefined, '', targetScope);
     if (created) {
       openPersistedScratchTab(
         {
@@ -195,7 +199,7 @@ export default function App() {
           title: created.title,
           content: created.content
         },
-        activeScope
+        created.scope || targetScope
       );
       setSection('notes');
       editorRef.current?.focus();

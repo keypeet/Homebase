@@ -10,6 +10,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from . import repo_context
+
 if TYPE_CHECKING:
     from .storage import WorkspaceStorage
 
@@ -119,6 +121,11 @@ def _collect_workspace_snapshot(storage: WorkspaceStorage) -> dict:
     meetings = storage.list_meetings(scope="all", limit=500, offset=0).get("items", [])
     knowledge = storage.list_knowledge(scope="all", include_hidden=False)
     digests = storage.list_knowledge_digests()[:120]
+    for proj in projects:
+        pdir = storage.projects_root / proj["slug"]
+        ctx = repo_context.load_repo_context(pdir)
+        if ctx:
+            proj["repoContext"] = ctx
     return {
         "projects": projects,
         "projectMap": project_map,
@@ -391,11 +398,33 @@ def build_active_projects_context(
         notes: list[dict],
         meetings: list[dict],
         knowledge: list[dict],
-        repo_path: str | None = None,
+        repo_paths: list[str] | None = None,
+        repo_context_data: dict | None = None,
     ) -> None:
         lines.append(f"## {heading}")
-        if repo_path:
-            lines.append(f"- Repo: `{repo_path}`")
+        if repo_paths:
+            formatted_repos = ", ".join(f"`{p}`" for p in repo_paths)
+            lines.append(f"- Repo: {formatted_repos}")
+        repos_list = (
+            (repo_context_data or {}).get("repos")
+            if isinstance(repo_context_data, dict)
+            else None
+        )
+        if isinstance(repos_list, list):
+            for repo in repos_list:
+                if not isinstance(repo, dict) or not repo.get("exists", True):
+                    continue
+                commits = repo.get("commits") or []
+                branch = repo.get("branch") or "n/a"
+                latest_subj = (
+                    str(commits[0].get("subject") or "")
+                    if commits and isinstance(commits[0], dict)
+                    else ""
+                )
+                hint = f" — ล่าสุด: {latest_subj}" if latest_subj else ""
+                lines.append(
+                    f"- Git (`{repo.get('path', '')}` · `{branch}`): {len(commits)} commits{hint}"
+                )
         open_actions = _open_action_items_count(meetings)
         lines.append(
             f"- กิจกรรม: โน้ต {len(notes)} · ประชุม {len(meetings)} "
@@ -423,12 +452,14 @@ def build_active_projects_context(
         p_notes = [n for n in snapshot["notes"] if n.get("scope") == sc]
         p_meetings = [m for m in snapshot["meetings"] if m.get("scope") == sc]
         p_knowledge = [k for k in snapshot["knowledge"] if k.get("scope") == sc]
+        repo_paths = proj.get("repoPaths") or ([proj["repoPath"]] if proj.get("repoPath") else [])
         _append_scope_block(
             f"{proj['name']} (`{slug}`)",
             notes=p_notes,
             meetings=p_meetings,
             knowledge=p_knowledge,
-            repo_path=proj.get("repoPath"),
+            repo_paths=repo_paths,
+            repo_context_data=proj.get("repoContext"),
         )
 
     g_notes = [n for n in snapshot["notes"] if n.get("scope") == "general"]
@@ -502,7 +533,8 @@ def build_learning_and_growth(
         ]
     )
     for proj in projects[:8]:
-        repo_hint = f" · `{proj['repoPath']}`" if proj.get("repoPath") else ""
+        paths = proj.get("repoPaths") or ([proj["repoPath"]] if proj.get("repoPath") else [])
+        repo_hint = f" · {', '.join(f'`{p}`' for p in paths)}" if paths else ""
         lines.append(f"  - {proj['name']} (`{proj['slug']}`){repo_hint}")
 
     lines.extend(["", "## ข้อสังเกตและจุดเชื่อมโยง (Signals)"])

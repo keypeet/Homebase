@@ -1,14 +1,19 @@
 import { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
+  Clock,
   Database,
+  FolderKanban,
   HardDrive,
+  Pencil,
   RefreshCw,
   RotateCcw,
   Shield,
   Sparkles,
   Trash2,
   UserPlus,
-  Users
+  Users,
+  Wrench
 } from 'lucide-react';
 import {
   EFFORT_LABELS,
@@ -22,20 +27,30 @@ import {
   apiCreateVoiceprint,
   apiDeleteContact,
   apiDeleteVoiceprint,
+  apiGetNightlyStatus,
   apiListContacts,
   apiListVoiceprints,
   apiRebuildIndex,
+  apiRegisterNightlyTask,
   apiRunBackup,
+  apiRunNightly,
   apiSmartSync,
+  apiUnregisterNightlyTask,
   apiUpsertContact,
+  getProjectRepoPaths,
   type AiEffortLevel,
   type AiRoleConfig,
   type ContactItem,
+  type NightlyStatusResponse,
+  type ProjectMeta,
   type VoiceprintItem
 } from '../lib/api';
+import { flushNoteWrites } from '../lib/noteService';
+import { useDocStore } from '../store/docStore';
 import { useNotesStore } from '../store/notesStore';
 import { useSettingsStore } from '../store/settingsStore';
 import type { AccentId, EditorWidthPreset, FontId, ThemeMode } from '../types';
+import { ProjectFormModal } from './ProjectFormModal';
 
 type SettingsTab = 'general' | 'ai' | 'sync' | 'meetings' | 'storage' | 'accounts';
 
@@ -97,6 +112,8 @@ export function SettingsView({ onNotice }: SettingsViewProps) {
     refreshCliCache
   } = useSettingsStore();
   const dataRoot = useNotesStore((s) => s.dataRoot);
+  const projects = useNotesStore((s) => s.projects);
+  const editProject = useNotesStore((s) => s.editProject);
 
   const [voiceprints, setVoiceprints] = useState<VoiceprintItem[]>([]);
   const [contacts, setContacts] = useState<ContactItem[]>([]);
@@ -110,6 +127,21 @@ export function SettingsView({ onNotice }: SettingsViewProps) {
   const [watchPath, setWatchPath] = useState('');
   const [watchSourceApp, setWatchSourceApp] = useState('OBS Studio');
   const [busy, setBusy] = useState(false);
+  const [editingProject, setEditingProject] = useState<ProjectMeta | null>(null);
+  const [savingProject, setSavingProject] = useState(false);
+  const [nightlyStatus, setNightlyStatus] = useState<NightlyStatusResponse | null>(null);
+  const [scheduleTime, setScheduleTime] = useState('05:00');
+  const [runAtLogon, setRunAtLogon] = useState(true);
+  const [stepScanRepos, setStepScanRepos] = useState(true);
+  const [stepAiInsights, setStepAiInsights] = useState(true);
+  const [stepRefreshProfile, setStepRefreshProfile] = useState(true);
+  const [stepBackup, setStepBackup] = useState(false);
+
+  const hiddenProjectsCount = projects.filter((p) => p.hidden).length;
+  const totalLinkedFolders = projects.reduce(
+    (sum, p) => sum + getProjectRepoPaths(p).length,
+    0
+  );
 
   useEffect(() => {
     if (backendSettings?.backup?.destination) {
@@ -127,10 +159,27 @@ export function SettingsView({ onNotice }: SettingsViewProps) {
   }, [backendSettings?.meetingsWatch?.watchPath, backendSettings?.meetingsWatch?.sourceApp]);
 
   useEffect(() => {
+    const sched = backendSettings?.sync?.schedule;
+    if (!sched) return;
+    if (sched.time) setScheduleTime(sched.time);
+    if (sched.runAtLogon !== undefined) setRunAtLogon(Boolean(sched.runAtLogon));
+    if (sched.steps) {
+      if (sched.steps.scanRepos !== undefined) setStepScanRepos(Boolean(sched.steps.scanRepos));
+      if (sched.steps.aiInsights !== undefined) setStepAiInsights(Boolean(sched.steps.aiInsights));
+      if (sched.steps.refreshProfile !== undefined) {
+        setStepRefreshProfile(Boolean(sched.steps.refreshProfile));
+      }
+      if (sched.steps.backup !== undefined) setStepBackup(Boolean(sched.steps.backup));
+    }
+  }, [backendSettings?.sync?.schedule]);
+
+  useEffect(() => {
     if (activeTab === 'meetings') {
       void apiListVoiceprints().then((r) => setVoiceprints(r.voiceprints)).catch(() => {});
     } else if (activeTab === 'accounts') {
       void apiListContacts().then((r) => setContacts(r.contacts)).catch(() => {});
+    } else if (activeTab === 'sync') {
+      void apiGetNightlyStatus().then(setNightlyStatus).catch(() => {});
     }
   }, [activeTab]);
 
@@ -215,7 +264,7 @@ export function SettingsView({ onNotice }: SettingsViewProps) {
                   <HardDrive size={18} />
                   <strong>ที่เก็บและโน้ต</strong>
                   <span className="muted" style={{ fontSize: 12.5 }}>
-                    {dataRoot || 'HomebaseData'} · สำรองข้อมูล &amp; ดัชนี
+                    {projects.length} โปรเจค · {dataRoot || 'HomebaseData'}
                   </span>
                 </button>
               </div>
@@ -456,44 +505,343 @@ export function SettingsView({ onNotice }: SettingsViewProps) {
         )}
 
         {activeTab === 'sync' && (
-          <div className="settings-card">
-            <h2>อัปเดตอัตโนมัติ (Change-Only Smart Sync)</h2>
-            <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>
-              ระบบตรวจรหัสข้อมูล (<code>source_hash</code>) ของโน้ต ประชุม และความรู้ก่อนสรุปเสมอ
-              หากขอบเขตไหนไม่มีการเปลี่ยนแปลงจะข้ามทันทีโดยใช้ 0 tokens (ไม่รวมกระดาษร่างใน <code>scratch/</code>)
-            </p>
-            <div className="settings-row">
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5 }}>
-                <input
-                  type="checkbox"
-                  checked={Boolean(backendSettings?.sync?.autoSyncEnabled ?? true)}
-                  onChange={(e) => {
-                    void patchBackendSettings({
-                      sync: { autoSyncEnabled: e.target.checked }
-                    }).then(() => onNotice('บันทึกการตั้งค่า Smart Sync แล้ว'));
+          <>
+            <div className="settings-card">
+              <h2>อัปเดตอัตโนมัติ (Change-Only Smart Sync)</h2>
+              <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>
+                ระบบตรวจรหัสข้อมูล (<code>source_hash</code>) ของโน้ต ประชุม ความรู้ และโฟลเดอร์งานก่อนสรุปเสมอ
+                หากขอบเขตไหนไม่มีการเปลี่ยนแปลงจะข้ามทันทีโดยใช้ 0 tokens (ไม่รวมกระดาษร่างใน <code>scratch/</code>)
+              </p>
+              <div className="settings-row">
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5 }}>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(backendSettings?.sync?.autoSyncEnabled ?? true)}
+                    onChange={(e) => {
+                      void patchBackendSettings({
+                        sync: { autoSyncEnabled: e.target.checked }
+                      }).then(() => onNotice('บันทึกการตั้งค่า Smart Sync แล้ว'));
+                    }}
+                  />
+                  เปิดตรวจ Smart Sync อัตโนมัติเมื่อเปิดหน้า Insights
+                </label>
+                <button
+                  type="button"
+                  className="v5-btn"
+                  disabled={busy}
+                  onClick={() => {
+                    setBusy(true);
+                    void apiSmartSync({ scope: 'all' })
+                      .then((res) => {
+                        const synced = res.results.filter((r) => r.status === 'synced').length;
+                        const skipped = res.results.filter((r) => r.status === 'skipped').length;
+                        onNotice(`Smart Sync: อัปเดต ${synced}, ข้าม ${skipped} ขอบเขต (0 tokens)`);
+                      })
+                      .finally(() => setBusy(false));
                   }}
-                />
-                เปิดตรวจ Smart Sync อัตโนมัติเมื่อเปิดหน้า Insights
-              </label>
-              <button
-                type="button"
-                className="v5-btn primary"
-                disabled={busy}
-                onClick={() => {
-                  setBusy(true);
-                  void apiSmartSync({ scope: 'all' })
-                    .then((res) => {
-                      const synced = res.results.filter((r) => r.status === 'synced').length;
-                      const skipped = res.results.filter((r) => r.status === 'skipped').length;
-                      onNotice(`Smart Sync: อัปเดต ${synced}, ข้าม ${skipped} ขอบเขต (0 tokens)`);
-                    })
-                    .finally(() => setBusy(false));
-                }}
-              >
-                <RefreshCw size={14} /> รัน Smart Sync ตอนนี้
-              </button>
+                >
+                  <RefreshCw size={14} /> รัน Smart Sync ตอนนี้
+                </button>
+              </div>
             </div>
-          </div>
+
+            <div className="settings-card">
+              <div className="settings-row">
+                <div>
+                  <h2>
+                    <Clock size={16} style={{ verticalAlign: '-2px', marginRight: 6 }} />
+                    ตารางเวลารันอัตโนมัติ (Daily Schedule)
+                  </h2>
+                  <span className="muted" style={{ fontSize: 13 }}>
+                    ตั้งเวลารันอัปเดตประจำวันบน Windows Task Scheduler (ค่าเริ่มต้น 05:00) —
+                    หาก AI ค่ายหลักไม่พร้อม จะไม่แอบสลับค่ายเองและขึ้นแจ้งเตือนให้มารันย้อนหลังได้
+                  </span>
+                </div>
+              </div>
+
+              <div className="settings-row">
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5 }}>
+                  <span>เวลาที่รันทุกวัน:</span>
+                  <input
+                    type="time"
+                    aria-label="เวลาที่รันอัตโนมัติ"
+                    className="settings-input"
+                    value={scheduleTime}
+                    onChange={(e) => setScheduleTime(e.target.value)}
+                  />
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5 }}>
+                  <input
+                    type="checkbox"
+                    checked={runAtLogon}
+                    onChange={(e) => setRunAtLogon(e.target.checked)}
+                  />
+                  รันย้อนหลังอัตโนมัติเมื่อเปิดเครื่อง/ล็อกอินหากพลาดรอบวันนี้
+                </label>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <strong style={{ fontSize: 13.5 }}>เลือกงานที่จะให้ทำในรอบอัตโนมัติ:</strong>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5 }}>
+                  <input
+                    type="checkbox"
+                    checked={stepScanRepos}
+                    onChange={(e) => setStepScanRepos(e.target.checked)}
+                  />
+                  สแกนโฟลเดอร์งานที่ผูกไว้ (<code>git log</code> 30 commits + <code>README.md</code> /{' '}
+                  <code>STATE.md</code> / <code>AGENTS.md</code> แบบอ่านอย่างเดียว)
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5 }}>
+                  <input
+                    type="checkbox"
+                    checked={stepAiInsights}
+                    onChange={(e) => setStepAiInsights(e.target.checked)}
+                  />
+                  สรุป Insights ด้วย AI จริง (ใช้ค่ายหลักในแท็บ ผู้ช่วย AI — ถ้าไม่พร้อมจะเตือนให้รันย้อนหลัง)
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5 }}>
+                  <input
+                    type="checkbox"
+                    checked={stepRefreshProfile}
+                    onChange={(e) => setStepRefreshProfile(e.target.checked)}
+                  />
+                  อัปเดต Living Profile &amp; ไทม์ไลน์ความสนใจ
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5 }}>
+                  <input
+                    type="checkbox"
+                    checked={stepBackup}
+                    onChange={(e) => setStepBackup(e.target.checked)}
+                  />
+                  สำรองข้อมูลอัตโนมัติ (Nightly Backup — เมื่อตั้งโฟลเดอร์ปลายทางไว้)
+                </label>
+              </div>
+
+              <div className="settings-row">
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="v5-btn primary"
+                    disabled={busy}
+                    onClick={() => {
+                      setBusy(true);
+                      const stepsPayload = {
+                        scanRepos: stepScanRepos,
+                        aiInsights: stepAiInsights,
+                        refreshProfile: stepRefreshProfile,
+                        backup: stepBackup
+                      };
+                      void patchBackendSettings({
+                        sync: {
+                          schedule: {
+                            enabled: true,
+                            time: scheduleTime,
+                            runAtLogon,
+                            steps: stepsPayload
+                          }
+                        }
+                      })
+                        .then(() => apiRegisterNightlyTask({ time: scheduleTime, runAtLogon }))
+                        .then((res) => {
+                          setNightlyStatus((prev) =>
+                            prev ? { ...prev, task: res.task } : prev
+                          );
+                          onNotice(`บันทึกและตั้งเวลารัน ${scheduleTime} น. แล้ว`);
+                        })
+                        .catch((err: Error) => onNotice(err.message))
+                        .finally(() => setBusy(false));
+                    }}
+                  >
+                    <Clock size={14} /> บันทึก &amp; เปิดตารางเวลา
+                  </button>
+                  <button
+                    type="button"
+                    className="v5-btn"
+                    disabled={busy}
+                    onClick={() => {
+                      setBusy(true);
+                      void apiRegisterNightlyTask({ time: scheduleTime, runAtLogon })
+                        .then((res) => {
+                          setNightlyStatus((prev) =>
+                            prev ? { ...prev, task: res.task } : prev
+                          );
+                          onNotice('ซ่อมตารางเวลา Windows Task Scheduler แล้ว');
+                        })
+                        .catch((err: Error) => onNotice(err.message))
+                        .finally(() => setBusy(false));
+                    }}
+                  >
+                    <Wrench size={14} /> ซ่อมตารางเวลา
+                  </button>
+                  <button
+                    type="button"
+                    className="v5-btn"
+                    disabled={busy}
+                    onClick={() => {
+                      setBusy(true);
+                      void apiUnregisterNightlyTask()
+                        .then((res) => {
+                          setNightlyStatus((prev) =>
+                            prev ? { ...prev, task: res.task } : prev
+                          );
+                          onNotice('ปิดตารางเวลารันอัตโนมัติแล้ว');
+                        })
+                        .catch((err: Error) => onNotice(err.message))
+                        .finally(() => setBusy(false));
+                    }}
+                  >
+                    ปิดตารางเวลา
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  className="v5-btn primary"
+                  disabled={busy}
+                  onClick={() => {
+                    setBusy(true);
+                    const selectedSteps = [
+                      stepScanRepos ? 'scanRepos' : '',
+                      stepAiInsights ? 'aiInsights' : '',
+                      stepRefreshProfile ? 'refreshProfile' : '',
+                      stepBackup ? 'backup' : ''
+                    ].filter(Boolean);
+                    void apiRunNightly({ steps: selectedSteps, force: false })
+                      .then((res) => {
+                        setNightlyStatus((prev) =>
+                          prev
+                            ? { ...prev, health: res.health, logTail: res.logTail }
+                            : {
+                                health: res.health,
+                                task: { supported: true, registered: false },
+                                logTail: res.logTail
+                              }
+                        );
+                        onNotice(res.health.message);
+                      })
+                      .catch((err: Error) => onNotice(err.message))
+                      .finally(() => setBusy(false));
+                  }}
+                >
+                  <RefreshCw size={14} /> รันครบชุดตอนนี้
+                </button>
+              </div>
+            </div>
+
+            <div className="settings-card">
+              <div className="settings-row">
+                <h2>สถานะรอบล่าสุดและการซ่อม (Health &amp; Backfill)</h2>
+                <button
+                  type="button"
+                  className="v5-btn"
+                  disabled={busy}
+                  onClick={() => {
+                    void apiGetNightlyStatus().then(setNightlyStatus).catch(() => {});
+                  }}
+                >
+                  <RefreshCw size={13} /> รีเฟรชสถานะ
+                </button>
+              </div>
+
+              <div className="settings-row" style={{ fontSize: 13 }}>
+                <span>
+                  Task Scheduler:{' '}
+                  <strong>
+                    {nightlyStatus?.task?.registered
+                      ? `เปิดอยู่ (${nightlyStatus.task.scheduledTime || scheduleTime} · ${nightlyStatus.task.state || 'Ready'})`
+                      : nightlyStatus?.task?.supported === false
+                        ? 'รองรับเฉพาะ Windows'
+                        : 'ยังไม่ได้ลงทะเบียน'}
+                  </strong>
+                </span>
+                {nightlyStatus?.task?.nextRunTime && (
+                  <span className="muted">รอบถัดไป: {nightlyStatus.task.nextRunTime}</span>
+                )}
+              </div>
+
+              <div className="settings-row" style={{ fontSize: 13 }}>
+                <span>
+                  ผลรอบล่าสุด:{' '}
+                  <strong>{nightlyStatus?.health?.message || 'ยังไม่เคยรันอัตโนมัติ'}</strong>
+                </span>
+                {nightlyStatus?.health?.finishedAt && (
+                  <span className="muted">เมื่อ: {nightlyStatus.health.finishedAt}</span>
+                )}
+              </div>
+
+              {((nightlyStatus?.health?.pendingAiScopes?.length ?? 0) > 0 ||
+                (nightlyStatus?.health?.failedSteps?.length ?? 0) > 0) && (
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: 'var(--r)',
+                    border: '1px solid var(--warn, #d97706)',
+                    background: 'var(--surface-2)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8
+                  }}
+                >
+                  <div className="settings-row">
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
+                      <AlertTriangle size={15} />
+                      <strong>พบขั้นที่ยังไม่ได้รัน / รอซ่อมย้อนหลัง</strong>
+                    </span>
+                    <button
+                      type="button"
+                      className="v5-btn primary"
+                      disabled={busy}
+                      onClick={() => {
+                        setBusy(true);
+                        void apiRunNightly({ retryFailed: true, force: true })
+                          .then((res) => {
+                            setNightlyStatus((prev) =>
+                              prev
+                                ? { ...prev, health: res.health, logTail: res.logTail }
+                                : {
+                                    health: res.health,
+                                    task: { supported: true, registered: false },
+                                    logTail: res.logTail
+                                  }
+                            );
+                            onNotice(res.health.message);
+                          })
+                          .catch((err: Error) => onNotice(err.message))
+                          .finally(() => setBusy(false));
+                      }}
+                    >
+                      <Wrench size={13} /> ซ่อม / รันย้อนหลัง
+                    </button>
+                  </div>
+                  {(nightlyStatus?.health?.pendingAiScopes || []).map((item) => (
+                    <div key={item.scope} className="muted" style={{ fontSize: 12.5 }}>
+                      • <code>{item.scope}</code>: {item.error}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {nightlyStatus?.logTail && (
+                <details>
+                  <summary className="muted" style={{ fontSize: 12.5, cursor: 'pointer' }}>
+                    ดู Log รอบล่าสุด
+                  </summary>
+                  <pre
+                    style={{
+                      margin: '8px 0 0',
+                      padding: 10,
+                      borderRadius: 'var(--r)',
+                      background: 'var(--surface-2)',
+                      fontSize: 11.5,
+                      overflowX: 'auto'
+                    }}
+                  >
+                    {nightlyStatus.logTail}
+                  </pre>
+                </details>
+              )}
+            </div>
+          </>
         )}
 
         {activeTab === 'meetings' && (
@@ -681,76 +1029,159 @@ export function SettingsView({ onNotice }: SettingsViewProps) {
         )}
 
         {activeTab === 'storage' && (
-          <div className="settings-card">
-            <h2>ที่เก็บข้อมูล, สำรองข้อมูล และดัชนีค้นหา</h2>
-            <div className="settings-row">
-              <span style={{ fontSize: 13.5 }}>โฟลเดอร์หลัก (Source of Truth):</span>
-              <code>{dataRoot || 'C:\\Users\\KeyPe\\HomebaseData'}</code>
+          <>
+            <div className="settings-card">
+              <div className="settings-row">
+                <div>
+                  <h2>
+                    <FolderKanban size={16} style={{ verticalAlign: '-2px', marginRight: 6 }} />
+                    โปรเจคและโฟลเดอร์ที่เชื่อมไว้
+                  </h2>
+                  <span className="muted" style={{ fontSize: 13 }}>
+                    ทั้งหมด {projects.length} โปรเจค
+                    {hiddenProjectsCount > 0 ? ` (ซ่อนอยู่ ${hiddenProjectsCount})` : ''} · เชื่อมโฟลเดอร์ทั้งหมด{' '}
+                    {totalLinkedFolders} โฟลเดอร์
+                  </span>
+                </div>
+              </div>
+
+              {projects.length === 0 ? (
+                <p className="muted" style={{ fontSize: 13, margin: 0 }}>
+                  ยังไม่มีโปรเจค
+                </p>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {projects.map((project) => {
+                    const folders = getProjectRepoPaths(project);
+                    return (
+                      <div
+                        key={project.slug}
+                        style={{
+                          padding: '10px 12px',
+                          borderRadius: 'var(--r)',
+                          border: '1px solid var(--rule)',
+                          background: 'var(--surface-2)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 6
+                        }}
+                      >
+                        <div className="settings-row">
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                            <strong>{project.name}</strong>
+                            {project.hidden && (
+                              <span
+                                className="rail-count"
+                                style={{ background: 'var(--surface-3)', color: 'var(--ink-3)' }}
+                              >
+                                ซ่อนอยู่
+                              </span>
+                            )}
+                            <span className="muted" style={{ fontSize: 12.5 }}>
+                              {folders.length} โฟลเดอร์ · {project.notes.length} โน้ต
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="v5-btn"
+                            aria-label={`แก้ไขโปรเจค ${project.name}`}
+                            onClick={() => setEditingProject(project)}
+                          >
+                            <Pencil size={13} /> แก้ไข
+                          </button>
+                        </div>
+
+                        {folders.length === 0 ? (
+                          <span className="muted" style={{ fontSize: 12.5 }}>
+                            ยังไม่ได้เชื่อมโฟลเดอร์
+                          </span>
+                        ) : (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                            {folders.map((folder) => (
+                              <code key={folder} style={{ fontSize: 12.5, wordBreak: 'break-all' }}>
+                                {folder}
+                              </code>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
-            <div className="v5-field">
-              <label htmlFor="backup-dest-input">โฟลเดอร์ปลายทาง Nightly Backup (เก็บ 7 วัน / 4 สัปดาห์, ข้าม SQLite และไฟล์วิดีโอใหญ่)</label>
+            <div className="settings-card">
+              <h2>ที่เก็บข้อมูล, สำรองข้อมูล และดัชนีค้นหา</h2>
               <div className="settings-row">
-                <input
-                  id="backup-dest-input"
-                  className="settings-input"
-                  style={{ flex: 1 }}
-                  placeholder="เช่น D:\\Backups\\Homebase"
-                  value={backupDest}
-                  onChange={(e) => setBackupDest(e.target.value)}
-                />
+                <span style={{ fontSize: 13.5 }}>โฟลเดอร์หลัก (Source of Truth):</span>
+                <code>{dataRoot || 'C:\\Users\\KeyPe\\HomebaseData'}</code>
+              </div>
+
+              <div className="v5-field">
+                <label htmlFor="backup-dest-input">โฟลเดอร์ปลายทาง Nightly Backup (เก็บ 7 วัน / 4 สัปดาห์, ข้าม SQLite และไฟล์วิดีโอใหญ่)</label>
+                <div className="settings-row">
+                  <input
+                    id="backup-dest-input"
+                    className="settings-input"
+                    style={{ flex: 1 }}
+                    placeholder="เช่น D:\\Backups\\Homebase"
+                    value={backupDest}
+                    onChange={(e) => setBackupDest(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="v5-btn"
+                    onClick={() => {
+                      void patchBackendSettings({
+                        backup: { destination: backupDest.trim() }
+                      }).then(() => onNotice('บันทึกปลายทางสำรองข้อมูลแล้ว'));
+                    }}
+                  >
+                    บันทึกปลายทาง
+                  </button>
+                  <button
+                    type="button"
+                    className="v5-btn primary"
+                    disabled={busy || !backupDest.trim()}
+                    onClick={() => {
+                      setBusy(true);
+                      void apiRunBackup({ destination: backupDest.trim() })
+                        .then((res) =>
+                          onNotice(`สำรองแล้ว ${res.backedUpFiles} ไฟล์ (ข้าม ${res.skippedFiles} ไฟล์)`)
+                        )
+                        .catch((err: Error) => onNotice(err.message))
+                        .finally(() => setBusy(false));
+                    }}
+                  >
+                    สำรองข้อมูลตอนนี้
+                  </button>
+                </div>
+              </div>
+
+              <div className="settings-row" style={{ paddingTop: 8, borderTop: '1px solid var(--rule)' }}>
+                <div>
+                  <strong>สร้างดัชนีค้นหาใหม่จากดิสก์ (<code>homebase.sqlite</code>)</strong>
+                  <div className="muted" style={{ fontSize: 12.5 }}>
+                    ลบและสร้าง SQLite FTS5 + WordSeg ใหม่ทั้งหมดจากไฟล์ .md บนดิสก์ 100%
+                  </div>
+                </div>
                 <button
                   type="button"
                   className="v5-btn"
-                  onClick={() => {
-                    void patchBackendSettings({
-                      backup: { destination: backupDest.trim() }
-                    }).then(() => onNotice('บันทึกปลายทางสำรองข้อมูลแล้ว'));
-                  }}
-                >
-                  บันทึกปลายทาง
-                </button>
-                <button
-                  type="button"
-                  className="v5-btn primary"
-                  disabled={busy || !backupDest.trim()}
+                  disabled={busy}
                   onClick={() => {
                     setBusy(true);
-                    void apiRunBackup({ destination: backupDest.trim() })
-                      .then((res) =>
-                        onNotice(`สำรองแล้ว ${res.backedUpFiles} ไฟล์ (ข้าม ${res.skippedFiles} ไฟล์)`)
-                      )
-                      .catch((err: Error) => onNotice(err.message))
+                    void apiRebuildIndex()
+                      .then((res) => onNotice(`สร้างดัชนีใหม่แล้ว (${res.indexedNotes} โน้ต)`))
                       .finally(() => setBusy(false));
                   }}
                 >
-                  สำรองข้อมูลตอนนี้
+                  <Database size={14} /> Rebuild Search Index
                 </button>
               </div>
             </div>
-
-            <div className="settings-row" style={{ paddingTop: 8, borderTop: '1px solid var(--rule)' }}>
-              <div>
-                <strong>สร้างดัชนีค้นหาใหม่จากดิสก์ (<code>homebase.sqlite</code>)</strong>
-                <div className="muted" style={{ fontSize: 12.5 }}>
-                  ลบและสร้าง SQLite FTS5 + WordSeg ใหม่ทั้งหมดจากไฟล์ .md บนดิสก์ 100%
-                </div>
-              </div>
-              <button
-                type="button"
-                className="v5-btn"
-                disabled={busy}
-                onClick={() => {
-                  setBusy(true);
-                  void apiRebuildIndex()
-                    .then((res) => onNotice(`สร้างดัชนีใหม่แล้ว (${res.indexedNotes} โน้ต)`))
-                    .finally(() => setBusy(false));
-                }}
-              >
-                <Database size={14} /> Rebuild Search Index
-              </button>
-            </div>
-          </div>
+          </>
         )}
 
         {activeTab === 'accounts' && (
@@ -850,6 +1281,36 @@ export function SettingsView({ onNotice }: SettingsViewProps) {
           </>
         )}
       </div>
+
+      {editingProject && (
+        <ProjectFormModal
+          key={editingProject.slug}
+          mode="edit"
+          initialName={editingProject.name}
+          initialFolders={getProjectRepoPaths(editingProject)}
+          submitting={savingProject}
+          onClose={() => setEditingProject(null)}
+          onSubmit={async ({ name, repoPaths }) => {
+            if (savingProject) return;
+            setSavingProject(true);
+            try {
+              await flushNoteWrites();
+              const updated = await editProject(editingProject.slug, { name, repoPaths });
+              if (!updated) {
+                onNotice('แก้ไขโปรเจคไม่สำเร็จ (อาจมีชื่อซ้ำ)');
+                return;
+              }
+              useDocStore.getState().syncProjectSlug(editingProject.slug, updated.slug);
+              setEditingProject(null);
+              onNotice(`บันทึกการแก้ไข "${updated.name}" แล้ว`);
+            } catch {
+              onNotice('แก้ไขโปรเจคไม่สำเร็จ (อาจมีชื่อซ้ำ)');
+            } finally {
+              setSavingProject(false);
+            }
+          }}
+        />
+      )}
     </section>
   );
 }

@@ -1,4 +1,4 @@
-import { type FormEvent, useState } from 'react';
+import { useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
@@ -11,14 +11,15 @@ import {
   Pencil,
   Search,
   Settings,
-  Sun,
-  X
+  Sun
 } from 'lucide-react';
+import { getProjectRepoPaths, type ProjectMeta } from '../lib/api';
 import { flushNoteWrites } from '../lib/noteService';
 import { useDocStore } from '../store/docStore';
 import { useNotesStore } from '../store/notesStore';
 import { useSettingsStore } from '../store/settingsStore';
 import type { AppSection, ThemeMode } from '../types';
+import { ProjectFormModal } from './ProjectFormModal';
 
 interface ProjectRailProps {
   section: AppSection;
@@ -46,9 +47,8 @@ export function ProjectRail({ section, onSelectSection, onOpenSearch, onNotice }
   const { theme, setTheme } = useSettingsStore();
   const [hiddenOpen, setHiddenOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
-  const [newProjectName, setNewProjectName] = useState('');
-  const [newProjectRepo, setNewProjectRepo] = useState('');
-  const [creatingProject, setCreatingProject] = useState(false);
+  const [editingProject, setEditingProject] = useState<ProjectMeta | null>(null);
+  const [savingProject, setSavingProject] = useState(false);
 
   const visibleProjects = projects.filter((p) => !p.hidden);
   const hiddenProjects = projects.filter((p) => p.hidden);
@@ -69,52 +69,55 @@ export function ProjectRail({ section, onSelectSection, onOpenSearch, onNotice }
   };
 
   const handleAddProject = () => {
-    setNewProjectName('');
-    setNewProjectRepo('');
     setCreateOpen(true);
   };
 
-  const closeCreateModal = () => {
-    if (creatingProject) return;
-    setCreateOpen(false);
-  };
-
-  const handleCreateProjectSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    const trimmedName = newProjectName.trim();
-    if (!trimmedName || creatingProject) return;
-    setCreatingProject(true);
+  const handleCreateProjectSubmit = async ({
+    name,
+    repoPaths
+  }: {
+    name: string;
+    repoPaths: string[];
+  }) => {
+    if (savingProject) return;
+    setSavingProject(true);
     try {
-      const created = await addProject(trimmedName, newProjectRepo.trim() || null);
+      const created = await addProject(name, repoPaths);
       if (created) {
         setCreateOpen(false);
-        setNewProjectName('');
-        setNewProjectRepo('');
         onNotice(`สร้าง "${created.name}" แล้ว`);
         if (section === 'settings') onSelectSection('notes');
       } else {
         onNotice('สร้างโปรเจคไม่สำเร็จ (อาจมีชื่อซ้ำ)');
       }
     } finally {
-      setCreatingProject(false);
+      setSavingProject(false);
     }
   };
 
-  const handleRenameProject = async (slug: string, currentName: string) => {
-    const raw = window.prompt('เปลี่ยนชื่อโปรเจค:', currentName);
-    const nextName = raw?.trim();
-    if (!nextName || nextName === currentName) return;
+  const handleEditProjectSubmit = async ({
+    name,
+    repoPaths
+  }: {
+    name: string;
+    repoPaths: string[];
+  }) => {
+    if (!editingProject || savingProject) return;
+    setSavingProject(true);
     try {
       await flushNoteWrites();
-      const updated = await editProject(slug, { name: nextName });
+      const updated = await editProject(editingProject.slug, { name, repoPaths });
       if (!updated) {
-        onNotice('เปลี่ยนชื่อโปรเจคไม่สำเร็จ (อาจมีชื่อซ้ำ)');
+        onNotice('แก้ไขโปรเจคไม่สำเร็จ (อาจมีชื่อซ้ำ)');
         return;
       }
-      useDocStore.getState().syncProjectSlug(slug, updated.slug);
-      onNotice(`เปลี่ยนชื่อโปรเจคเป็น "${updated.name}" แล้ว`);
+      useDocStore.getState().syncProjectSlug(editingProject.slug, updated.slug);
+      setEditingProject(null);
+      onNotice(`บันทึกการแก้ไข "${updated.name}" แล้ว`);
     } catch {
-      onNotice('เปลี่ยนชื่อโปรเจคไม่สำเร็จ (อาจมีชื่อซ้ำ)');
+      onNotice('แก้ไขโปรเจคไม่สำเร็จ (อาจมีชื่อซ้ำ)');
+    } finally {
+      setSavingProject(false);
     }
   };
 
@@ -166,9 +169,9 @@ export function ProjectRail({ section, onSelectSection, onOpenSearch, onNotice }
               <button
                 type="button"
                 className="rail-hide-btn"
-                title={`เปลี่ยนชื่อ ${project.name}`}
-                aria-label={`เปลี่ยนชื่อ ${project.name}`}
-                onClick={() => void handleRenameProject(project.slug, project.name)}
+                title={`แก้ไขโปรเจค ${project.name}`}
+                aria-label={`แก้ไขโปรเจค ${project.name}`}
+                onClick={() => setEditingProject(project)}
               >
                 <Pencil size={13} />
               </button>
@@ -256,73 +259,24 @@ export function ProjectRail({ section, onSelectSection, onOpenSearch, onNotice }
       </div>
 
       {createOpen && (
-        <div
-          className="v5-modal-backdrop"
-          onMouseDown={closeCreateModal}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') closeCreateModal();
-          }}
-        >
-          <form
-            className="v5-modal"
-            onMouseDown={(e) => e.stopPropagation()}
-            onSubmit={(e) => void handleCreateProjectSubmit(e)}
-          >
-            <div className="settings-row">
-              <h3>สร้างโปรเจคใหม่</h3>
-              <button
-                type="button"
-                className="note-mini-icon-btn"
-                onClick={closeCreateModal}
-                aria-label="ปิด"
-              >
-                <X size={16} />
-              </button>
-            </div>
+        <ProjectFormModal
+          mode="create"
+          submitting={savingProject}
+          onClose={() => setCreateOpen(false)}
+          onSubmit={handleCreateProjectSubmit}
+        />
+      )}
 
-            <div className="v5-field">
-              <label htmlFor="create-project-name">ชื่อโปรเจค</label>
-              <input
-                id="create-project-name"
-                className="settings-input"
-                placeholder="เช่น Self_development, งานประจำ"
-                value={newProjectName}
-                onChange={(e) => setNewProjectName(e.target.value)}
-                autoFocus
-                required
-              />
-            </div>
-
-            <div className="v5-field">
-              <label htmlFor="create-project-repo">ผูกกับโฟลเดอร์โค้ด/งานเดิม (ไม่บังคับ)</label>
-              <input
-                id="create-project-repo"
-                className="settings-input"
-                placeholder="เว้นว่างได้ เช่น C:\dev\my-project"
-                value={newProjectRepo}
-                onChange={(e) => setNewProjectRepo(e.target.value)}
-              />
-            </div>
-
-            <div className="settings-row" style={{ justifyContent: 'flex-end' }}>
-              <button
-                type="button"
-                className="v5-btn"
-                onClick={closeCreateModal}
-                disabled={creatingProject}
-              >
-                ยกเลิก
-              </button>
-              <button
-                type="submit"
-                className="v5-btn primary"
-                disabled={!newProjectName.trim() || creatingProject}
-              >
-                {creatingProject ? 'กำลังสร้าง…' : 'สร้างโปรเจค'}
-              </button>
-            </div>
-          </form>
-        </div>
+      {editingProject && (
+        <ProjectFormModal
+          key={editingProject.slug}
+          mode="edit"
+          initialName={editingProject.name}
+          initialFolders={getProjectRepoPaths(editingProject)}
+          submitting={savingProject}
+          onClose={() => setEditingProject(null)}
+          onSubmit={handleEditProjectSubmit}
+        />
       )}
     </aside>
   );

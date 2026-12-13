@@ -995,3 +995,183 @@ def summarize_meeting(
             "source_hash": _source_hash(meta, segments),
         },
     }
+
+
+def _normalize_str_list(raw: object, limit: int = 8) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    out: list[str] = []
+    for item in raw:
+        text = str(item or "").strip()
+        if text:
+            out.append(text)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def build_insights_prompt(
+    scope_label: str,
+    *,
+    notes: list[dict],
+    meetings: list[dict],
+    knowledge: list[dict],
+    repo_context: dict | None = None,
+    redact_pii: bool = False,
+) -> str:
+    """Build a bounded Thai prompt summarizing notes, meetings, knowledge, and repo context."""
+    parts: list[str] = [
+        f"สรุปความคืบหน้าและงานค้างสำหรับขอบเขต: {scope_label}",
+        (
+            "ตอบกลับเป็น JSON เท่านั้น รูปแบบ: "
+            '{"aiSummary": "สรุปภาพรวมสั้น 2-4 ประโยค", '
+            '"highlights": ["ประเด็นเด่นหรือสิ่งที่ทำไปแล้ว"], '
+            '"pendingTasks": ["งานค้างจาก STATE.md / ประชุม / โน้ต"], '
+            '"nextActions": ["สิ่งที่ควรทำต่อเป็นลำดับถัดไป"]}'
+        ),
+        "",
+    ]
+
+    if notes:
+        parts.append("## โน้ตล่าสุด")
+        for note in notes[:10]:
+            title = str(note.get("name") or note.get("title") or "Untitled")
+            snippet = str(note.get("snippet") or "").strip()
+            if snippet:
+                parts.append(f"- {title}: {snippet[:600]}")
+            else:
+                parts.append(f"- {title}")
+        parts.append("")
+
+    if meetings:
+        parts.append("## ประชุมที่ยืนยันแล้ว")
+        for mtg in meetings[:8]:
+            title = str(mtg.get("title") or "ประชุม")
+            date_str = str(mtg.get("date") or "")
+            summary = str(mtg.get("summary") or "").strip()[:600]
+            parts.append(f"- [{date_str}] {title}: {summary or '(ไม่มีสรุป)'}")
+            for act in (mtg.get("actionItems") or [])[:5]:
+                if isinstance(act, dict) and not act.get("done"):
+                    parts.append(f"  * งานค้าง: {act.get('text', '')}")
+        parts.append("")
+
+    if knowledge:
+        parts.append("## ความรู้ที่บันทึกไว้")
+        for item in knowledge[:8]:
+            title = str(item.get("title") or "")
+            summary = str(item.get("summary") or item.get("reason") or "").strip()[:400]
+            parts.append(f"- {title}: {summary}" if summary else f"- {title}")
+        parts.append("")
+
+    repos = (repo_context or {}).get("repos") if isinstance(repo_context, dict) else None
+    if isinstance(repos, list) and repos:
+        parts.append("## โฟลเดอร์งานที่เชื่อมไว้ (Repo & Docs)")
+        for repo in repos:
+            if not isinstance(repo, dict):
+                continue
+            rpath = str(repo.get("path") or "")
+            if not repo.get("exists", True):
+                parts.append(f"- {rpath}: (ไม่พบโฟลเดอร์)")
+                continue
+            branch = str(repo.get("branch") or "")
+            commits = repo.get("commits") or []
+            parts.append(
+                f"- โฟลเดอร์ `{rpath}` (branch: {branch or 'n/a'}, "
+                f"commits ล่าสุด {len(commits)}):"
+            )
+            for c in commits[:30]:
+                if isinstance(c, dict):
+                    parts.append(
+                        f"  * {c.get('hash', '')} ({c.get('date', '')}) {c.get('subject', '')}"
+                    )
+            docs = repo.get("docs") or {}
+            if isinstance(docs, dict):
+                for doc_name in ("STATE.md", "AGENTS.md", "README.md"):
+                    doc_text = str(docs.get(doc_name) or "").strip()
+                    if doc_text:
+                        parts.append(f"  [{doc_name}]\n{doc_text[:2500]}")
+        parts.append("")
+
+    prompt = "\n".join(parts).strip()
+    if redact_pii:
+        prompt = privacy.redact_pii(prompt)
+    return prompt
+
+
+def parse_insights_json(raw: str) -> dict:
+    """Parse structured AI Insights JSON with graceful plain-text fallback."""
+    cleaned = (raw or "").strip()
+    fenced = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", cleaned, flags=re.DOTALL)
+    candidate = fenced.group(1) if fenced else cleaned
+    parsed: dict | None = None
+    try:
+        obj = json.loads(candidate)
+        if isinstance(obj, dict):
+            parsed = obj
+    except ValueError:
+        brace_match = re.search(r"\{.*\}", cleaned, flags=re.DOTALL)
+        if brace_match:
+            try:
+                obj = json.loads(brace_match.group(0))
+                if isinstance(obj, dict):
+                    parsed = obj
+            except ValueError:
+                parsed = None
+
+    if parsed is not None:
+        return {
+            "aiSummary": str(parsed.get("aiSummary") or parsed.get("summary") or "").strip(),
+            "highlights": _normalize_str_list(parsed.get("highlights")),
+            "pendingTasks": _normalize_str_list(parsed.get("pendingTasks")),
+            "nextActions": _normalize_str_list(parsed.get("nextActions")),
+        }
+
+    return {
+        "aiSummary": cleaned[:2000],
+        "highlights": [],
+        "pendingTasks": [],
+        "nextActions": [],
+    }
+
+
+def summarize_insights(
+    scope_label: str,
+    *,
+    notes: list[dict],
+    meetings: list[dict],
+    knowledge: list[dict],
+    repo_context: dict | None = None,
+    provider: str = "lms",
+    model: str | None = None,
+    effort: str | None = None,
+    redact_pii: bool = True,
+) -> dict:
+    """Summarize scope progress with the primary AI provider (no silent fallback)."""
+    chosen_provider = (provider or "lms").strip().lower()
+    is_cloud = privacy.is_cloud_provider(chosen_provider)
+    safe_meetings, _ = privacy.filter_meetings_for_provider(
+        meetings, provider=chosen_provider, allow_local_only=False
+    )
+    prompt = build_insights_prompt(
+        scope_label,
+        notes=notes,
+        meetings=safe_meetings,
+        knowledge=knowledge,
+        repo_context=repo_context,
+        redact_pii=is_cloud and redact_pii,
+    )
+    if not is_cloud:
+        raw, used_model = call_lmstudio(prompt, model=model or None)
+    else:
+        raw, used_model = call_cli(
+            chosen_provider,
+            prompt,
+            model=model or None,
+            effort=effort or None,
+        )
+    parsed = parse_insights_json(raw)
+    return {
+        **parsed,
+        "provider": chosen_provider,
+        "usedModel": used_model,
+    }

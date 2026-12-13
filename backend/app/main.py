@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import os
+import subprocess
+import sys
 import urllib.error
 import uuid
 from pathlib import Path
@@ -15,13 +18,26 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import asr, backup, config, diarize, knowledge, ocr, profile, summarize, voiceprint, wordseg
+from . import (
+    asr,
+    backup,
+    config,
+    diarize,
+    knowledge,
+    nightly,
+    ocr,
+    profile,
+    summarize,
+    voiceprint,
+    wordseg,
+)
 from .storage import WorkspaceStorage
 
 
 class CreateProjectBody(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     repoPath: str | None = None
+    repoPaths: list[str] | None = None
     glossary: list[str] | None = None
     hidden: bool = False
     defaultVisibility: str | None = None
@@ -30,6 +46,7 @@ class CreateProjectBody(BaseModel):
 class UpdateProjectBody(BaseModel):
     name: str | None = None
     repoPath: str | None = None
+    repoPaths: list[str] | None = None
     glossary: list[str] | None = None
     hidden: bool | None = None
     defaultVisibility: str | None = None
@@ -88,6 +105,11 @@ class ImportLegacyBody(BaseModel):
 class CreateScratchBody(BaseModel):
     title: str | None = None
     content: str = ""
+    scope: str | None = None
+
+
+class PickFolderBody(BaseModel):
+    initialPath: str | None = None
 
 
 class UpdateScratchBody(BaseModel):
@@ -107,6 +129,19 @@ class SmartSyncBody(BaseModel):
     provider: str | None = None
     model: str | None = None
     effort: str | None = None
+    runAi: bool = False
+    includeRepoContext: bool = False
+
+
+class NightlyRunBody(BaseModel):
+    steps: list[str] | None = None
+    retryFailed: bool = False
+    force: bool = False
+
+
+class NightlyTaskBody(BaseModel):
+    time: str | None = None
+    runAtLogon: bool | None = None
 
 
 class AssistantQueryBody(BaseModel):
@@ -189,6 +224,65 @@ class RenameSpeakerBody(BaseModel):
     newSpeakerId: str | None = None
 
 
+def _build_folder_picker_script(run_dialog: bool = True) -> str:
+    """Build the Python tkinter script used to show the native folder picker."""
+    lines = [
+        "import os, sys, tkinter as tk",
+        "from tkinter import filedialog",
+        "root = tk.Tk()",
+        "root.withdraw()",
+        "root.attributes('-topmost', True)",
+        "root.update()",
+    ]
+    if run_dialog:
+        lines.extend(
+            [
+                "init = os.environ.get('HOMEBASE_PICK_INITIAL', '').strip()",
+                "kw = {'parent': root, 'title': 'เลือกโฟลเดอร์โปรเจค', 'mustexist': True}",
+                "if init and os.path.isdir(init):",
+                "    kw['initialdir'] = init",
+                "picked = filedialog.askdirectory(**kw)",
+                "root.destroy()",
+                "if picked:",
+                "    sys.stdout.buffer.write((os.path.normpath(picked) + '\\n').encode('utf-8'))",
+            ]
+        )
+    else:
+        lines.extend(
+            [
+                "root.destroy()",
+                "sys.stdout.buffer.write(b'PICKER_PREFLIGHT_OK\\n')",
+            ]
+        )
+    return "\n".join(lines)
+
+
+def _pick_folder_native(initial_path: str | None = None) -> str | None:
+    """Open a native OS folder picker dialog and return the chosen path or None."""
+    if os.name != "nt":
+        raise RuntimeError("Native folder picker is only supported on Windows")
+    exe = Path(sys.executable)
+    py_cli = exe.with_name("python.exe")
+    python_bin = str(py_cli if py_cli.is_file() else exe)
+    env = dict(os.environ)
+    env["HOMEBASE_PICK_INITIAL"] = (initial_path or "").strip()
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    proc = subprocess.run(
+        [python_bin, "-c", _build_folder_picker_script(run_dialog=True)],
+        capture_output=True,
+        timeout=120,
+        env=env,
+        creationflags=flags,
+        check=False,
+    )
+    stdout = (proc.stdout or b"").decode("utf-8", errors="replace").strip()
+    stderr = (proc.stderr or b"").decode("utf-8", errors="replace").strip()
+    if proc.returncode != 0:
+        detail = stderr or f"exit code {proc.returncode}"
+        raise RuntimeError(f"Folder picker failed: {detail}")
+    return stdout or None
+
+
 def create_app(data_root: Path | None = None) -> FastAPI:
     storage = WorkspaceStorage(data_root or config.default_data_root())
     app = FastAPI(title="Homebase Local API", version="2.0.0")
@@ -246,6 +340,7 @@ def create_app(data_root: Path | None = None) -> FastAPI:
         return storage.create_project(
             body.name,
             repo_path=body.repoPath,
+            repo_paths=body.repoPaths,
             glossary=body.glossary,
             hidden=body.hidden,
             default_visibility=body.defaultVisibility,
@@ -254,14 +349,17 @@ def create_app(data_root: Path | None = None) -> FastAPI:
     @app.patch("/api/projects/{slug}")
     def update_project(slug: str, body: UpdateProjectBody) -> dict:
         try:
-            return storage.update_project(
-                slug,
-                name=body.name,
-                repo_path=body.repoPath,
-                glossary=body.glossary,
-                hidden=body.hidden,
-                default_visibility=body.defaultVisibility,
-            )
+            kwargs: dict = {
+                "name": body.name,
+                "glossary": body.glossary,
+                "hidden": body.hidden,
+                "default_visibility": body.defaultVisibility,
+            }
+            if "repoPath" in body.model_fields_set:
+                kwargs["repo_path"] = body.repoPath
+            if "repoPaths" in body.model_fields_set:
+                kwargs["repo_paths"] = body.repoPaths
+            return storage.update_project(slug, **kwargs)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except (FileExistsError, ValueError) as exc:
@@ -360,12 +458,20 @@ def create_app(data_root: Path | None = None) -> FastAPI:
     # ---------- Scratches ----------
 
     @app.get("/api/scratches")
-    def list_scratches() -> dict:
-        return {"scratches": storage.list_scratches()}
+    def list_scratches(scope: str | None = Query(None)) -> dict:
+        try:
+            return {"scratches": storage.list_scratches(scope=scope)}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/scratches")
     def create_scratch(body: CreateScratchBody) -> dict:
-        return storage.create_scratch(title=body.title, content=body.content)
+        try:
+            return storage.create_scratch(
+                title=body.title, content=body.content, scope=body.scope
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/scratches/{scratch_id}")
     def read_scratch(scratch_id: str) -> dict:
@@ -461,9 +567,72 @@ def create_app(data_root: Path | None = None) -> FastAPI:
                 provider=body.provider,
                 model=body.model,
                 effort=body.effort,
+                run_ai=body.runAi,
+                include_repo_context=body.includeRepoContext,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/nightly/status")
+    def get_nightly_status() -> dict:
+        try:
+            task_status = nightly.get_task_status()
+        except RuntimeError as exc:
+            task_status = {"supported": True, "registered": False, "error": str(exc)}
+        return {
+            "health": nightly.read_health(storage.root),
+            "task": task_status,
+            "logTail": nightly.read_log_tail(storage.root),
+        }
+
+    @app.post("/api/nightly/run")
+    def run_nightly_endpoint(body: NightlyRunBody | None = None) -> dict:
+        payload = body or NightlyRunBody()
+        health = nightly.run_nightly(
+            storage,
+            steps=payload.steps,
+            retry_failed=payload.retryFailed,
+            force=payload.force,
+            trigger="manual",
+        )
+        return {
+            "health": health,
+            "logTail": nightly.read_log_tail(storage.root),
+        }
+
+    @app.post("/api/nightly/task/register")
+    def register_nightly_task_endpoint(body: NightlyTaskBody | None = None) -> dict:
+        settings = storage.get_settings()
+        sched = (settings.get("sync") or {}).get("schedule") or {}
+        time_str = (body.time if body and body.time is not None else None) or str(
+            sched.get("time") or "05:00"
+        )
+        run_at_logon = (
+            body.runAtLogon
+            if body and body.runAtLogon is not None
+            else bool(sched.get("runAtLogon", True))
+        )
+        try:
+            task_status = nightly.register_scheduled_task(
+                time_str, run_at_logon=run_at_logon
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=501, detail=str(exc)) from exc
+        storage.update_settings(
+            {"sync": {"schedule": {"enabled": True, "time": time_str, "runAtLogon": run_at_logon}}}
+        )
+        return {"task": task_status}
+
+    @app.post("/api/nightly/task/unregister")
+    def unregister_nightly_task_endpoint() -> dict:
+        try:
+            task_status = nightly.unregister_scheduled_task()
+        except RuntimeError as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        storage.update_settings({"sync": {"schedule": {"enabled": False}}})
+        return {"task": task_status}
 
     @app.get("/api/settings")
     def get_settings() -> dict:
@@ -1199,6 +1368,17 @@ def create_app(data_root: Path | None = None) -> FastAPI:
             return storage.import_legacy_folder(source)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=f"Not found: {exc}") from exc
+
+    @app.post("/api/system/pick-folder")
+    def pick_folder(body: PickFolderBody | None = None) -> dict:
+        try:
+            picked = _pick_folder_native(body.initialPath if body else None)
+            return {"path": picked, "cancelled": picked is None}
+        except RuntimeError as exc:
+            status = 501 if os.name != "nt" else 500
+            raise HTTPException(status_code=status, detail=str(exc)) from exc
+        except (subprocess.SubprocessError, OSError) as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
 
     # ---------- Serve built frontend when dist/ exists ----------
     static_root = config.dist_dir()

@@ -62,11 +62,18 @@ export function NotesListCard({
     return [...filtered].sort((a, b) => b.updatedAt - a.updatedAt);
   }, [projects, generalNotes, activeScope, searchQuery]);
 
+  const targetScratchScope =
+    activeScope === 'all' || activeScope === 'general' ? 'general' : activeScope;
+
+  const scopedScratches = useMemo(() => {
+    return scratches.filter((s) => (s.scope || 'general') === targetScratchScope);
+  }, [scratches, targetScratchScope]);
+
   const filteredScratches = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return scratches;
-    return scratches.filter((s) => s.title.toLowerCase().includes(q));
-  }, [scratches, searchQuery]);
+    if (!q) return scopedScratches;
+    return scopedScratches.filter((s) => s.title.toLowerCase().includes(q));
+  }, [scopedScratches, searchQuery]);
 
   const targetPromoteScope = activeScope === 'all' ? 'general' : activeScope;
 
@@ -90,7 +97,7 @@ export function NotesListCard({
             className={listMode === 'scratches' ? 'active' : ''}
             onClick={() => setListMode('scratches')}
           >
-            ร่าง ({scratches.length})
+            ร่าง ({scopedScratches.length})
           </button>
         </div>
       </div>
@@ -238,7 +245,7 @@ export function NotesListCard({
                       onClick={() =>
                         onRequestClose({
                           itemType: 'scratch',
-                          scope: 'general',
+                          scope: sc.scope || targetScratchScope,
                           title: sc.title,
                           idOrPath: sc.id,
                           snapshot: { title: sc.title, id: sc.id }

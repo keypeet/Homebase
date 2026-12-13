@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   BookOpen,
   CalendarDays,
   CheckSquare,
   FileText,
+  FolderGit2,
   Loader2,
   RefreshCw,
   Search,
@@ -13,9 +15,11 @@ import {
 import {
   apiGetInterestsTimeline,
   apiGetLivingProfile,
+  apiGetNightlyStatus,
   apiListKnowledge,
   apiListMeetings,
   apiRefreshProfile,
+  apiRunNightly,
   apiSmartSync,
   type BoardAttachment,
   type InsightsDoc,
@@ -23,6 +27,7 @@ import {
   type KnowledgeItem,
   type LivingProfileResponse,
   type MeetingRecord,
+  type NightlyStatusResponse,
   type NoteMeta,
   type SmartSyncResult
 } from '../lib/api';
@@ -77,6 +82,7 @@ export function InsightsView({
   const [livingProfile, setLivingProfile] = useState<LivingProfileResponse | null>(null);
   const [profileLoading, setProfileLoading] = useState(false);
   const [profileRefreshing, setProfileRefreshing] = useState(false);
+  const [nightlyStatus, setNightlyStatus] = useState<NightlyStatusResponse | null>(null);
 
   const scopeTitle = useMemo(() => {
     if (activeScope === 'all') return 'ภาพรวมทุกโปรเจค';
@@ -100,16 +106,24 @@ export function InsightsView({
   }, [activeScope]);
 
   const runSync = useCallback(
-    async (force = false) => {
+    async (force = false, runAi = false) => {
       setSyncing(true);
       try {
-        const res = await apiSmartSync({ scope: activeScope, force });
+        const res = await apiSmartSync({
+          scope: activeScope,
+          force,
+          runAi,
+          includeRepoContext: runAi
+        });
         const results: SmartSyncResult[] = res.results || [];
         const syncedCount = results.filter((r) => r.status === 'synced').length;
         const skippedCount = results.filter((r) => r.status === 'skipped').length;
+        const unavailCount = results.filter((r) => r.status === 'ai_unavailable').length;
         const firstInsights = results.find((r) => r.insights)?.insights ?? null;
         setInsightsDoc(firstInsights);
-        if (syncedCount > 0) {
+        if (unavailCount > 0) {
+          setSyncBanner(`ยังไม่ได้รันสรุป AI (${unavailCount} ขอบเขต) — ค่ายหลักไม่พร้อมใช้งาน`);
+        } else if (syncedCount > 0) {
           setSyncBanner(`อัปเดต ${syncedCount} ขอบเขตแล้ว`);
         } else {
           setSyncBanner(`ไม่พบการเปลี่ยนแปลง (${skippedCount} ขอบเขต · 0 tokens)`);
@@ -125,8 +139,9 @@ export function InsightsView({
 
   useEffect(() => {
     void loadRealData();
+    void apiGetNightlyStatus().then(setNightlyStatus).catch(() => {});
     if (autoSyncEnabled) {
-      void runSync(false);
+      void runSync(false, false);
     }
   }, [autoSyncEnabled, loadRealData, runSync]);
 
@@ -296,7 +311,7 @@ export function InsightsView({
                 type="button"
                 className="insights-sync-btn"
                 disabled={syncing}
-                onClick={() => void runSync(false)}
+                onClick={() => void runSync(false, false)}
               >
                 {syncing ? (
                   <Loader2 size={14} className="spin-icon" />
@@ -309,9 +324,9 @@ export function InsightsView({
                 type="button"
                 className="insights-sync-btn secondary"
                 disabled={syncing}
-                onClick={() => void runSync(true)}
+                onClick={() => void runSync(true, true)}
               >
-                บังคับสรุปใหม่
+                <Sparkles size={14} /> สรุปด้วย AI ตอนนี้
               </button>
               {syncBanner && <span className="insights-sync-result">{syncBanner}</span>}
             </div>
@@ -326,6 +341,103 @@ export function InsightsView({
             </div>
           )}
         </section>
+
+        {(insightsDoc?.summary?.aiStatus === 'ai_unavailable' ||
+          (nightlyStatus?.health?.pendingAiScopes?.length ?? 0) > 0) && (
+          <section className="settings-card" style={{ borderColor: 'var(--warn, #d97706)' }}>
+            <div className="settings-row">
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13.5 }}>
+                <AlertTriangle size={16} />
+                <span>
+                  {insightsDoc?.summary?.aiError ||
+                    nightlyStatus?.health?.message ||
+                    'ยังไม่ได้รันสรุป AI ในรอบอัตโนมัติ — กดรันย้อนหลังเมื่อค่ายหลักพร้อมใช้งาน'}
+                </span>
+              </span>
+              <button
+                type="button"
+                className="v5-btn primary"
+                disabled={syncing}
+                onClick={() => {
+                  setSyncing(true);
+                  void apiRunNightly({ retryFailed: true, force: true })
+                    .then((res) => {
+                      setNightlyStatus((prev) =>
+                        prev ? { ...prev, health: res.health, logTail: res.logTail } : prev
+                      );
+                      onNotice(res.health.message);
+                      return runSync(false, false);
+                    })
+                    .catch(() => onNotice('รันสรุป AI ย้อนหลังไม่สำเร็จ'))
+                    .finally(() => setSyncing(false));
+                }}
+              >
+                <RefreshCw size={13} /> รันสรุป AI ย้อนหลัง
+              </button>
+            </div>
+          </section>
+        )}
+
+        {(insightsDoc?.summary?.aiSummary ||
+          (insightsDoc?.summary?.repoSummary?.length ?? 0) > 0) && (
+          <section className="settings-card">
+            <h2>
+              <Sparkles size={16} style={{ verticalAlign: '-2px', marginRight: 6 }} />
+              สรุปความคืบหน้าจาก AI &amp; โฟลเดอร์งาน
+            </h2>
+            {insightsDoc?.summary?.aiSummary && (
+              <p style={{ margin: 0, fontSize: 14, lineHeight: 1.6 }}>
+                {insightsDoc.summary.aiSummary}
+              </p>
+            )}
+            {(insightsDoc?.summary?.highlights?.length ?? 0) > 0 && (
+              <div>
+                <strong style={{ fontSize: 13 }}>ประเด็นเด่น / สิ่งที่ทำไปแล้ว:</strong>
+                <ul style={{ margin: '4px 0 0', paddingLeft: 18, fontSize: 13 }}>
+                  {insightsDoc?.summary?.highlights?.map((item, idx) => (
+                    <li key={idx}>{item}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {(insightsDoc?.summary?.pendingTasks?.length ?? 0) > 0 && (
+              <div>
+                <strong style={{ fontSize: 13 }}>งานค้าง (STATE.md / ประชุม / โน้ต):</strong>
+                <ul style={{ margin: '4px 0 0', paddingLeft: 18, fontSize: 13 }}>
+                  {insightsDoc?.summary?.pendingTasks?.map((item, idx) => (
+                    <li key={idx}>{item}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {(insightsDoc?.summary?.nextActions?.length ?? 0) > 0 && (
+              <div>
+                <strong style={{ fontSize: 13 }}>ควรทำต่อ:</strong>
+                <ul style={{ margin: '4px 0 0', paddingLeft: 18, fontSize: 13 }}>
+                  {insightsDoc?.summary?.nextActions?.map((item, idx) => (
+                    <li key={idx}>{item}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {(insightsDoc?.summary?.repoSummary?.length ?? 0) > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <strong style={{ fontSize: 13 }}>
+                  <FolderGit2 size={14} style={{ verticalAlign: '-2px', marginRight: 5 }} />
+                  โฟลเดอร์งานที่สแกนล่าสุด:
+                </strong>
+                {insightsDoc?.summary?.repoSummary?.map((repo) => (
+                  <div key={repo.path} className="muted" style={{ fontSize: 12.5 }}>
+                    <code>{repo.path}</code>{' '}
+                    {repo.exists
+                      ? `(${repo.branch || 'no-git'} · ${repo.commitCount} commits${repo.latestCommit ? ` · ${repo.latestCommit}` : ''})`
+                      : '(ไม่พบโฟลเดอร์)'}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
 
         {/* 2. 4 Mini Stat Cards */}
         <section className="insights-stats-grid">

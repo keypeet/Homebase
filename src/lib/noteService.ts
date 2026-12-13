@@ -94,8 +94,11 @@ export async function loadProjects(): Promise<{ dataRoot: string; projects: Proj
   return apiListProjects();
 }
 
-export async function createProject(name: string, repoPath?: string | null): Promise<ProjectMeta> {
-  return apiCreateProject(name, repoPath);
+export async function createProject(
+  name: string,
+  repoPaths?: string[] | string | null
+): Promise<ProjectMeta> {
+  return apiCreateProject(name, repoPaths);
 }
 
 export async function updateProject(
@@ -103,6 +106,7 @@ export async function updateProject(
   patch: {
     name?: string;
     repoPath?: string | null;
+    repoPaths?: string[];
     glossary?: string[];
     hidden?: boolean;
     defaultVisibility?: 'local_only' | 'shareable';

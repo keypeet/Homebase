@@ -16,16 +16,40 @@ export interface ProjectMeta {
   path: string;
   createdAt: number;
   repoPath: string | null;
+  repoPaths?: string[];
   glossary: string[];
   hidden?: boolean;
   defaultVisibility?: 'local_only' | 'shareable';
   notes: NoteMeta[];
 }
 
+export function normalizeRepoPaths(input?: string[] | string | null): string[] {
+  const rawList = Array.isArray(input) ? input : typeof input === 'string' ? [input] : [];
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of rawList) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(trimmed);
+  }
+  return result;
+}
+
+export function getProjectRepoPaths(project: Pick<ProjectMeta, 'repoPath' | 'repoPaths'>): string[] {
+  if (Array.isArray(project.repoPaths)) {
+    return normalizeRepoPaths(project.repoPaths);
+  }
+  return normalizeRepoPaths(project.repoPath);
+}
+
 export interface ScratchMeta {
   id: string;
   title: string;
   path: string;
+  scope?: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -82,6 +106,17 @@ export interface BackendSettings {
   };
   sync?: {
     autoSyncEnabled?: boolean;
+    schedule?: {
+      enabled?: boolean;
+      time?: string;
+      runAtLogon?: boolean;
+      steps?: {
+        scanRepos?: boolean;
+        aiInsights?: boolean;
+        refreshProfile?: boolean;
+        backup?: boolean;
+      };
+    };
   };
   meetingsWatch?: {
     enabled?: boolean;
@@ -133,6 +168,14 @@ export interface InsightsProvenance {
   source_hash: string;
 }
 
+export interface InsightsRepoSummary {
+  path: string;
+  exists: boolean;
+  branch: string;
+  commitCount: number;
+  latestCommit: string;
+}
+
 export interface InsightsSummary {
   notesCount: number;
   meetingsCount: number;
@@ -141,6 +184,13 @@ export interface InsightsSummary {
   recentNoteTitles: string[];
   recentMeetingSummaries: Array<{ id: string; title: string; summary: string }>;
   recentKnowledgeSummaries: Array<{ id: string; title: string; summary: string }>;
+  repoSummary?: InsightsRepoSummary[];
+  aiStatus?: string;
+  aiError?: string | null;
+  aiSummary?: string;
+  highlights?: string[];
+  pendingTasks?: string[];
+  nextActions?: string[];
 }
 
 export interface InsightsDoc {
@@ -154,7 +204,40 @@ export interface SmartSyncResult {
   status: string;
   tokensUsed: number;
   source_hash: string;
+  error?: string;
   insights?: InsightsDoc;
+}
+
+export interface NightlyHealth {
+  status: 'never' | 'ok' | 'warning' | 'error';
+  date: string;
+  startedAt: string;
+  finishedAt: string;
+  trigger: string;
+  ranSteps: string[];
+  failedSteps: string[];
+  pendingAiScopes: Array<{ scope: string; error: string }>;
+  stepResults: Record<string, Record<string, unknown>>;
+  message: string;
+  skipped?: boolean;
+  skipReason?: string;
+}
+
+export interface NightlyTaskStatus {
+  supported: boolean;
+  registered: boolean;
+  scheduledTime?: string | null;
+  state?: string;
+  nextRunTime?: string | null;
+  lastRunTime?: string | null;
+  lastTaskResult?: number | null;
+  error?: string;
+}
+
+export interface NightlyStatusResponse {
+  health: NightlyHealth;
+  task: NightlyTaskStatus;
+  logTail: string;
 }
 
 export interface AssistantQueryResponse {
@@ -433,8 +516,15 @@ export function apiListProjects(): Promise<{ dataRoot: string; projects: Project
   return requestJson('/api/projects');
 }
 
-export function apiCreateProject(name: string, repoPath?: string | null): Promise<ProjectMeta> {
-  return requestJson('/api/projects', jsonInit('POST', { name, repoPath: repoPath ?? null }));
+export function apiCreateProject(
+  name: string,
+  repoPaths?: string[] | string | null
+): Promise<ProjectMeta> {
+  const normalized = normalizeRepoPaths(repoPaths);
+  return requestJson(
+    '/api/projects',
+    jsonInit('POST', { name, repoPaths: normalized, repoPath: normalized[0] ?? null })
+  );
 }
 
 export function apiUpdateProject(
@@ -442,6 +532,7 @@ export function apiUpdateProject(
   patch: {
     name?: string;
     repoPath?: string | null;
+    repoPaths?: string[];
     glossary?: string[];
     hidden?: boolean;
     defaultVisibility?: 'local_only' | 'shareable';
@@ -571,8 +662,24 @@ export function apiListScratches(): Promise<{ scratches: ScratchMeta[] }> {
   return requestJson('/api/scratches');
 }
 
-export function apiCreateScratch(title?: string, content = ''): Promise<ScratchDoc> {
-  return requestJson('/api/scratches', jsonInit('POST', { title: title ?? null, content }));
+export function apiCreateScratch(
+  title?: string,
+  content = '',
+  scope?: string
+): Promise<ScratchDoc> {
+  return requestJson(
+    '/api/scratches',
+    jsonInit('POST', { title: title ?? null, content, scope: scope ?? null })
+  );
+}
+
+export function apiPickFolder(
+  initialPath?: string | null
+): Promise<{ path: string | null; cancelled: boolean }> {
+  return requestJson(
+    '/api/system/pick-folder',
+    jsonInit('POST', { initialPath: initialPath ?? null })
+  );
 }
 
 export function apiReadScratch(scratchId: string): Promise<ScratchDoc> {
@@ -641,10 +748,35 @@ export function apiSmartSync(body: {
   provider?: string;
   model?: string;
   effort?: string;
+  runAi?: boolean;
+  includeRepoContext?: boolean;
 } = {}): Promise<{
   results: SmartSyncResult[];
 }> {
   return requestJson('/api/sync/smart', jsonInit('POST', body));
+}
+
+export function apiGetNightlyStatus(): Promise<NightlyStatusResponse> {
+  return requestJson('/api/nightly/status');
+}
+
+export function apiRunNightly(body: {
+  steps?: string[];
+  retryFailed?: boolean;
+  force?: boolean;
+} = {}): Promise<{ health: NightlyHealth; logTail: string }> {
+  return requestJson('/api/nightly/run', jsonInit('POST', body));
+}
+
+export function apiRegisterNightlyTask(body: {
+  time?: string;
+  runAtLogon?: boolean;
+} = {}): Promise<{ task: NightlyTaskStatus }> {
+  return requestJson('/api/nightly/task/register', jsonInit('POST', body));
+}
+
+export function apiUnregisterNightlyTask(): Promise<{ task: NightlyTaskStatus }> {
+  return requestJson('/api/nightly/task/unregister', jsonInit('POST', {}));
 }
 
 export function apiGetBoard(scope = 'general'): Promise<BoardData> {
