@@ -1233,6 +1233,7 @@ class WorkspaceStorage:
             "available": available,
             "executable": executable,
             "efforts": list(meta.get("efforts") or []),
+            "defaultEffort": str(meta.get("defaultEffort") or ""),
             "defaultModel": str(meta.get("defaultModel") or ""),
             "heavyModel": str(meta.get("heavyModel") or ""),
             "hidden": bool(meta.get("hidden", False)),

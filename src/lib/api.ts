@@ -431,6 +431,7 @@ export interface CliInfo {
   available: boolean;
   executable: string | null;
   efforts: string[];
+  defaultEffort?: string;
   defaultModel?: string;
   heavyModel?: string;
   hidden?: boolean;

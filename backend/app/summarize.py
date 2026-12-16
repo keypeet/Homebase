@@ -26,6 +26,8 @@ LMSTUDIO_CHAT_URL = (
 EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
 EFFORT_SUFFIXES = tuple(f"-{e}" for e in EFFORT_LEVELS)
 
+OPENCODE_EFFORTS = ("low", "high", "max")
+OPENCODE_DEFAULT_EFFORT = "max"
 OPENCODE_ALLOWED_MODELS = (
     "opencode-go/deepseek-v4.1-flash",
     "opencode-go/glm-5.3-flash",
@@ -169,7 +171,8 @@ PROVIDER_CATALOG: dict[str, dict] = {
         "type": "cloud",
         "defaultModel": "opencode-go/deepseek-v4.1-flash",
         "heavyModel": "opencode-go/deepseek-v4.1-flash",
-        "efforts": [],
+        "efforts": list(OPENCODE_EFFORTS),
+        "defaultEffort": OPENCODE_DEFAULT_EFFORT,
         "hidden": False,
         "models": [
             {
@@ -240,6 +243,29 @@ def resolve_agy_model(model: str, effort: str | None = None) -> tuple[str, str]:
     return (cleaned, ef if ef in EFFORT_LEVELS else "")
 
 
+def strip_opencode_variant(model: str) -> tuple[str, str]:
+    """Split an OpenCode model string on the last '#' into (base, lowercase variant)."""
+    cleaned = (model or "").strip()
+    if "#" not in cleaned:
+        return cleaned, ""
+    base, variant = cleaned.rsplit("#", 1)
+    return base.strip(), variant.strip().lower()
+
+
+def resolve_opencode_model(model: str | None, effort: str | None = None) -> str:
+    """Resolve an OpenCode model and effort into 'provider/model#variant' (defaulting to #max)."""
+    base_raw, embedded_variant = strip_opencode_variant(model or "")
+    base = OPENCODE_MODEL_ALIASES.get(base_raw.lower(), OPENCODE_ALLOWED_MODELS[0])
+    ef = (effort or "").strip().lower()
+    if ef in OPENCODE_EFFORTS:
+        variant = ef
+    elif embedded_variant in OPENCODE_EFFORTS:
+        variant = embedded_variant
+    else:
+        variant = OPENCODE_DEFAULT_EFFORT
+    return f"{base}#{variant}"
+
+
 def is_model_compatible(provider: str, model: str) -> bool:
     """Return True if model belongs to the provider (preventing agy/gemini cross-mix)."""
     key = (provider or "").strip().lower()
@@ -252,7 +278,8 @@ def is_model_compatible(provider: str, model: str) -> bool:
     if key == "gemini":
         return m.startswith("gemini-2.5-")
     if key == "opencode":
-        return m in OPENCODE_MODEL_ALIASES
+        base, variant = strip_opencode_variant(m)
+        return base in OPENCODE_MODEL_ALIASES and (not variant or variant in OPENCODE_EFFORTS)
     if key == "claude":
         return m in ("sonnet", "opus", "haiku") or m.startswith("claude")
     if key == "codex":
@@ -274,7 +301,8 @@ def normalize_provider_model(
     key = (provider or "").strip().lower()
     cleaned = (model or "").strip()
     if key == "opencode":
-        return OPENCODE_MODEL_ALIASES.get(cleaned.lower(), OPENCODE_ALLOWED_MODELS[0])
+        base, _ = strip_opencode_variant(cleaned)
+        return OPENCODE_MODEL_ALIASES.get(base.lower(), OPENCODE_ALLOWED_MODELS[0])
     if cleaned and is_model_compatible(key, cleaned):
         return cleaned
     entry = PROVIDER_CATALOG.get(key)
@@ -697,8 +725,9 @@ def call_cli(
     if eff not in EFFORT_LEVELS:
         eff = ""
     allowed_efforts = PROVIDER_CATALOG[key].get("efforts") or []
+    default_eff = str(PROVIDER_CATALOG[key].get("defaultEffort") or "")
     if allowed_efforts and eff and eff not in allowed_efforts:
-        eff = "high" if "high" in allowed_efforts else ""
+        eff = default_eff or ("high" if "high" in allowed_efforts else "")
 
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     tmp_dir: tempfile.TemporaryDirectory[str] | None = None
@@ -795,6 +824,7 @@ def call_cli(
                 cmd += ["--reasoning-effort", eff]
 
         elif key == "opencode":
+            used_model = resolve_opencode_model(model or used_model, eff or None)
             agent_file = Path.home() / ".config" / "opencode" / "agents" / "oc-consult.md"
             oc_agent = "oc-consult" if agent_file.is_file() else "plan"
             cmd = [

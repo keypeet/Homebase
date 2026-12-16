@@ -13,6 +13,7 @@ export interface AiProviderCatalogEntry {
   defaultModel: string;
   heavyModel: string;
   efforts: AiEffortLevel[];
+  defaultEffort?: AiEffortLevel;
   hidden?: boolean;
   models: AiModelOption[];
 }
@@ -98,7 +99,8 @@ export const AI_PROVIDER_CATALOG: AiProviderCatalogEntry[] = [
     type: 'cloud',
     defaultModel: 'opencode-go/deepseek-v4.1-flash',
     heavyModel: 'opencode-go/deepseek-v4.1-flash',
-    efforts: [],
+    efforts: ['low', 'high', 'max'],
+    defaultEffort: 'max',
     models: [
       { id: 'opencode-go/deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash (หลัก)', tier: 'balanced' },
       { id: 'opencode-go/glm-5.3-flash', label: 'GLM 5.3 Flash (คู่เทียบ)', tier: 'balanced' }
@@ -130,9 +132,10 @@ function isCompatibleFrontendModel(provider: string, model: string): boolean {
   }
   if (provider === 'gemini') return m.startsWith('gemini-2.5-');
   if (provider === 'opencode') {
+    const base = m.split('#')[0];
     return (
-      m === 'opencode-go/deepseek-v4.1-flash' ||
-      m === 'opencode-go/glm-5.3-flash'
+      base === 'opencode-go/deepseek-v4.1-flash' ||
+      base === 'opencode-go/glm-5.3-flash'
     );
   }
   if (provider === 'claude') return m === 'sonnet' || m === 'opus' || m === 'haiku' || m.startsWith('claude');
@@ -236,6 +239,12 @@ export function getDefaultEffortForProvider(
   if (efforts.length === 0) return 'medium';
   if (currentEffort && efforts.includes(currentEffort as AiEffortLevel)) {
     return currentEffort as AiEffortLevel;
+  }
+  const defaultEffort = (
+    cliCache?.clis?.[provider]?.defaultEffort || CATALOG_MAP.get(provider)?.defaultEffort
+  ) as AiEffortLevel | undefined;
+  if (defaultEffort && efforts.includes(defaultEffort)) {
+    return defaultEffort;
   }
   return efforts.includes('medium') ? 'medium' : efforts[0];
 }

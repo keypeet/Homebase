@@ -142,8 +142,38 @@ def test_opencode_restricts_to_two_configured_models() -> None:
         == "opencode-go/glm-5.3-flash"
     )
     assert (
+        summarize.normalize_provider_model("opencode", "opencode-go/glm-5.3-flash#high")
+        == "opencode-go/glm-5.3-flash"
+    )
+    assert (
         summarize.normalize_provider_model("opencode", "anthropic/claude-opus")
         == "opencode-go/deepseek-v4.1-flash"
+    )
+
+    assert summarize.is_model_compatible("opencode", "opencode-go/deepseek-v4.1-flash#max") is True
+    assert summarize.is_model_compatible("opencode", "opencode-go/glm-5.3-flash#low") is True
+    assert summarize.is_model_compatible("opencode", "opencode-go/glm-5.3-flash#medium") is False
+
+    assert summarize.resolve_opencode_model("deepseek") == "opencode-go/deepseek-v4.1-flash#max"
+    assert (
+        summarize.resolve_opencode_model("glm", "low")
+        == "opencode-go/glm-5.3-flash#low"
+    )
+    assert (
+        summarize.resolve_opencode_model("glm", "high")
+        == "opencode-go/glm-5.3-flash#high"
+    )
+    assert (
+        summarize.resolve_opencode_model("glm", "medium")
+        == "opencode-go/glm-5.3-flash#max"
+    )
+    assert (
+        summarize.resolve_opencode_model("opencode-go/glm-5.3-flash#high")
+        == "opencode-go/glm-5.3-flash#high"
+    )
+    assert (
+        summarize.resolve_opencode_model("opencode-go/glm-5.3-flash#high", "low")
+        == "opencode-go/glm-5.3-flash#low"
     )
 
 
@@ -172,6 +202,8 @@ def test_discover_cli_models_includes_agy_and_two_opencode_models(
         "gemini-3.8-flash",
     ]
     assert clis["gemini"]["hidden"] is True
+    assert clis["opencode"]["efforts"] == ["low", "high", "max"]
+    assert clis["opencode"]["defaultEffort"] == "max"
     assert [m["id"] for m in clis["opencode"]["models"]] == [
         "opencode-go/deepseek-v4.1-flash",
         "opencode-go/glm-5.3-flash",
@@ -233,4 +265,13 @@ def test_call_cli_passes_provider_model_and_effort_flags(monkeypatch) -> None:
     txt, mod = summarize.call_cli("opencode", "hi", model="glm")
     assert txt == "oc-ok"
     assert mod == "opencode-go/glm-5.3-flash"
-    assert "-m" in calls[-1] and "opencode-go/glm-5.3-flash" in calls[-1]
+    assert "-m" in calls[-1] and "opencode-go/glm-5.3-flash#max" in calls[-1]
+
+    txt, mod = summarize.call_cli("opencode", "hi", model="glm", effort="medium")
+    assert "-m" in calls[-1] and "opencode-go/glm-5.3-flash#max" in calls[-1]
+
+    txt, mod = summarize.call_cli("opencode", "hi", model="glm", effort="low")
+    assert "-m" in calls[-1] and "opencode-go/glm-5.3-flash#low" in calls[-1]
+
+    txt, mod = summarize.call_cli("opencode", "hi", model="glm", effort="high")
+    assert "-m" in calls[-1] and "opencode-go/glm-5.3-flash#high" in calls[-1]
