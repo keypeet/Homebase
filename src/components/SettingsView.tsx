@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import {
   EFFORT_LABELS,
+  getDefaultEffortForModel,
   getDefaultEffortForProvider,
   getDefaultModelForRole,
   getProviderEfforts,
@@ -431,7 +432,7 @@ export function SettingsView({ onNotice }: SettingsViewProps) {
               const effortOptions = getProviderEfforts(cfg.provider, cliCache);
               const selectedEffort = effortOptions.includes(cfg.effort)
                 ? cfg.effort
-                : getDefaultEffortForProvider(cfg.provider, cfg.effort, cliCache);
+                : getDefaultEffortForProvider(cfg.provider, cfg.effort, cliCache, selectedModel);
 
               return (
                 <div
@@ -452,10 +453,16 @@ export function SettingsView({ onNotice }: SettingsViewProps) {
                       value={cfg.provider}
                       onChange={(e) => {
                         const nextProvider = e.target.value;
+                        const nextModel = getDefaultModelForRole(nextProvider, role.key, cliCache);
                         updateAiRole(role.key, {
                           provider: nextProvider,
-                          model: getDefaultModelForRole(nextProvider, role.key, cliCache),
-                          effort: getDefaultEffortForProvider(nextProvider, cfg.effort, cliCache)
+                          model: nextModel,
+                          effort: getDefaultEffortForProvider(
+                            nextProvider,
+                            cfg.effort,
+                            cliCache,
+                            nextModel
+                          )
                         });
                       }}
                     >
@@ -469,7 +476,18 @@ export function SettingsView({ onNotice }: SettingsViewProps) {
                       className="settings-select"
                       aria-label={`โมเดลสำหรับ${role.label}`}
                       value={selectedModel}
-                      onChange={(e) => updateAiRole(role.key, { model: e.target.value })}
+                      onChange={(e) => {
+                        const nextModel = e.target.value;
+                        const modelEffort = getDefaultEffortForModel(
+                          cfg.provider,
+                          nextModel,
+                          cliCache
+                        );
+                        updateAiRole(
+                          role.key,
+                          modelEffort ? { model: nextModel, effort: modelEffort } : { model: nextModel }
+                        );
+                      }}
                     >
                       {modelOptions.map((m) => (
                         <option key={m.id || '__auto__'} value={m.id}>

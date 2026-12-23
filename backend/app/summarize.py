@@ -31,7 +31,11 @@ OPENCODE_DEFAULT_EFFORT = "max"
 OPENCODE_ALLOWED_MODELS = (
     "opencode-go/deepseek-v4.1-flash",
     "opencode-go/glm-5.3-flash",
+    "opencode-go/kimi-k3.2-flash",
 )
+OPENCODE_MODEL_DEFAULT_EFFORTS: dict[str, str] = {
+    "opencode-go/kimi-k3.2-flash": "high",
+}
 OPENCODE_MODEL_ALIASES: dict[str, str] = {
     "deepseek": "opencode-go/deepseek-v4.1-flash",
     "deepseek-v4.1-flash": "opencode-go/deepseek-v4.1-flash",
@@ -39,6 +43,9 @@ OPENCODE_MODEL_ALIASES: dict[str, str] = {
     "glm": "opencode-go/glm-5.3-flash",
     "glm-5.3-flash": "opencode-go/glm-5.3-flash",
     "opencode-go/glm-5.3-flash": "opencode-go/glm-5.3-flash",
+    "kimi": "opencode-go/kimi-k3.2-flash",
+    "kimi-k3.2-flash": "opencode-go/kimi-k3.2-flash",
+    "opencode-go/kimi-k3.2-flash": "opencode-go/kimi-k3.2-flash",
 }
 
 PROVIDER_CATALOG: dict[str, dict] = {
@@ -185,6 +192,11 @@ PROVIDER_CATALOG: dict[str, dict] = {
                 "label": "GLM 5.3 Flash (คู่เทียบ)",
                 "tier": "balanced",
             },
+            {
+                "id": "opencode-go/kimi-k3.2-flash",
+                "label": "Kimi K3.2 Flash (สรุป/รีวิว แนะนำ #high)",
+                "tier": "balanced",
+            },
         ],
     },
     "gemini": {
@@ -253,7 +265,7 @@ def strip_opencode_variant(model: str) -> tuple[str, str]:
 
 
 def resolve_opencode_model(model: str | None, effort: str | None = None) -> str:
-    """Resolve an OpenCode model and effort into 'provider/model#variant' (defaulting to #max)."""
+    """Resolve an OpenCode model and effort into 'provider/model#variant'."""
     base_raw, embedded_variant = strip_opencode_variant(model or "")
     base = OPENCODE_MODEL_ALIASES.get(base_raw.lower(), OPENCODE_ALLOWED_MODELS[0])
     ef = (effort or "").strip().lower()
@@ -262,7 +274,7 @@ def resolve_opencode_model(model: str | None, effort: str | None = None) -> str:
     elif embedded_variant in OPENCODE_EFFORTS:
         variant = embedded_variant
     else:
-        variant = OPENCODE_DEFAULT_EFFORT
+        variant = OPENCODE_MODEL_DEFAULT_EFFORTS.get(base, OPENCODE_DEFAULT_EFFORT)
     return f"{base}#{variant}"
 
 
@@ -445,6 +457,9 @@ def resolve_cli_binary(provider: str) -> list[str] | None:
             os.environ.get("OPENCODE_CLI_BIN", "").strip(),
             os.environ.get("OPENCODE_MCP_BIN", "").strip(),
             str(appdata / "npm" / "opencode.cmd") if appdata else "",
+            str(local / "Programs" / "ai.opencode.desktop" / "opencode-cli.exe")
+            if local
+            else "",
             str(local / "Programs" / "ai.opencode.desktop" / "resources" / "opencode-cli.exe")
             if local
             else "",
@@ -725,7 +740,11 @@ def call_cli(
     if eff not in EFFORT_LEVELS:
         eff = ""
     allowed_efforts = PROVIDER_CATALOG[key].get("efforts") or []
-    default_eff = str(PROVIDER_CATALOG[key].get("defaultEffort") or "")
+    default_eff = (
+        OPENCODE_MODEL_DEFAULT_EFFORTS.get(used_model, OPENCODE_DEFAULT_EFFORT)
+        if key == "opencode"
+        else str(PROVIDER_CATALOG[key].get("defaultEffort") or "")
+    )
     if allowed_efforts and eff and eff not in allowed_efforts:
         eff = default_eff or ("high" if "high" in allowed_efforts else "")
 

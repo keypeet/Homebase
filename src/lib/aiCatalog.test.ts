@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  getDefaultEffortForModel,
   getDefaultEffortForProvider,
   getProviderEfforts,
   getProviderModels
@@ -17,6 +18,32 @@ describe('aiCatalog OpenCode effort options', () => {
     expect(getDefaultEffortForProvider('opencode', 'xhigh')).toBe('max');
   });
 
+  it('uses per-model default efforts for opencode without affecting explicit overrides', () => {
+    expect(getDefaultEffortForModel('opencode', 'opencode-go/deepseek-v4.1-flash')).toBe('max');
+    expect(getDefaultEffortForModel('opencode', 'opencode-go/glm-5.3-flash')).toBe('max');
+    expect(getDefaultEffortForModel('opencode', 'opencode-go/kimi-k3.2-flash')).toBe('high');
+    expect(getDefaultEffortForModel('claude', 'opus')).toBeUndefined();
+
+    expect(
+      getDefaultEffortForProvider('opencode', undefined, null, 'opencode-go/kimi-k3.2-flash')
+    ).toBe('high');
+    expect(
+      getDefaultEffortForProvider('opencode', 'medium', null, 'opencode-go/kimi-k3.2-flash')
+    ).toBe('high');
+    expect(
+      getDefaultEffortForProvider('opencode', 'xhigh', null, 'opencode-go/kimi-k3.2-flash')
+    ).toBe('high');
+    expect(
+      getDefaultEffortForProvider('opencode', 'max', null, 'opencode-go/kimi-k3.2-flash')
+    ).toBe('max');
+    expect(
+      getDefaultEffortForProvider('opencode', 'low', null, 'opencode-go/kimi-k3.2-flash')
+    ).toBe('low');
+    expect(
+      getDefaultEffortForProvider('opencode', 'medium', null, 'opencode-go/deepseek-v4.1-flash')
+    ).toBe('max');
+  });
+
   it('preserves supported opencode efforts and honors cliCache defaultEffort', () => {
     expect(getDefaultEffortForProvider('opencode', 'low')).toBe('low');
     expect(getDefaultEffortForProvider('opencode', 'high')).toBe('high');
@@ -30,12 +57,13 @@ describe('aiCatalog OpenCode effort options', () => {
           label: 'OpenCode',
           type: 'cloud',
           available: true,
-          executable: 'opencode.cmd',
+          executable: 'opencode-cli.exe',
           efforts: ['low', 'high', 'max'],
           defaultEffort: 'max',
           models: [
             { id: 'opencode-go/deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash' },
-            { id: 'opencode-go/glm-5.3-flash', label: 'GLM 5.3 Flash' }
+            { id: 'opencode-go/glm-5.3-flash', label: 'GLM 5.3 Flash' },
+            { id: 'opencode-go/kimi-k3.2-flash', label: 'Kimi K3.2 Flash' }
           ]
         }
       }
@@ -43,6 +71,13 @@ describe('aiCatalog OpenCode effort options', () => {
 
     expect(getProviderEfforts('opencode', cliCache)).toEqual(['low', 'high', 'max']);
     expect(getDefaultEffortForProvider('opencode', 'medium', cliCache)).toBe('max');
-    expect(getProviderModels('opencode', cliCache)).toHaveLength(2);
+    expect(
+      getDefaultEffortForProvider('opencode', 'medium', cliCache, 'opencode-go/kimi-k3.2-flash')
+    ).toBe('high');
+    expect(getProviderModels('opencode', cliCache).map((m) => m.id)).toEqual([
+      'opencode-go/deepseek-v4.1-flash',
+      'opencode-go/glm-5.3-flash',
+      'opencode-go/kimi-k3.2-flash'
+    ]);
   });
 });

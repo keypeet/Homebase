@@ -130,7 +130,7 @@ def test_agy_and_gemini_models_are_strictly_separated() -> None:
     )
 
 
-def test_opencode_restricts_to_two_configured_models() -> None:
+def test_opencode_restricts_to_three_configured_models() -> None:
     assert summarize.normalize_provider_model("opencode", "") == "opencode-go/deepseek-v4.1-flash"
     assert (
         summarize.normalize_provider_model("opencode", "deepseek")
@@ -145,6 +145,15 @@ def test_opencode_restricts_to_two_configured_models() -> None:
         summarize.normalize_provider_model("opencode", "opencode-go/glm-5.3-flash#high")
         == "opencode-go/glm-5.3-flash"
     )
+    assert summarize.normalize_provider_model("opencode", "kimi") == "opencode-go/kimi-k3.2-flash"
+    assert (
+        summarize.normalize_provider_model("opencode", "kimi-k3.2-flash")
+        == "opencode-go/kimi-k3.2-flash"
+    )
+    assert (
+        summarize.normalize_provider_model("opencode", "opencode-go/kimi-k3.2-flash#high")
+        == "opencode-go/kimi-k3.2-flash"
+    )
     assert (
         summarize.normalize_provider_model("opencode", "anthropic/claude-opus")
         == "opencode-go/deepseek-v4.1-flash"
@@ -153,8 +162,40 @@ def test_opencode_restricts_to_two_configured_models() -> None:
     assert summarize.is_model_compatible("opencode", "opencode-go/deepseek-v4.1-flash#max") is True
     assert summarize.is_model_compatible("opencode", "opencode-go/glm-5.3-flash#low") is True
     assert summarize.is_model_compatible("opencode", "opencode-go/glm-5.3-flash#medium") is False
+    assert summarize.is_model_compatible("opencode", "opencode-go/kimi-k3.2-flash#high") is True
+    assert summarize.is_model_compatible("opencode", "opencode-go/kimi-k3.2-flash#medium") is False
 
     assert summarize.resolve_opencode_model("deepseek") == "opencode-go/deepseek-v4.1-flash#max"
+    assert summarize.resolve_opencode_model("glm") == "opencode-go/glm-5.3-flash#max"
+    assert summarize.resolve_opencode_model("kimi") == "opencode-go/kimi-k3.2-flash#high"
+    assert (
+        summarize.resolve_opencode_model("kimi", "medium")
+        == "opencode-go/kimi-k3.2-flash#high"
+    )
+    assert (
+        summarize.resolve_opencode_model("kimi", "xhigh")
+        == "opencode-go/kimi-k3.2-flash#high"
+    )
+    assert (
+        summarize.resolve_opencode_model("kimi", "low")
+        == "opencode-go/kimi-k3.2-flash#low"
+    )
+    assert (
+        summarize.resolve_opencode_model("kimi", "max")
+        == "opencode-go/kimi-k3.2-flash#max"
+    )
+    assert (
+        summarize.resolve_opencode_model("opencode-go/kimi-k3.2-flash#medium")
+        == "opencode-go/kimi-k3.2-flash#high"
+    )
+    assert (
+        summarize.resolve_opencode_model("opencode-go/kimi-k3.2-flash#low")
+        == "opencode-go/kimi-k3.2-flash#low"
+    )
+    assert (
+        summarize.resolve_opencode_model("opencode-go/kimi-k3.2-flash#low", "max")
+        == "opencode-go/kimi-k3.2-flash#max"
+    )
     assert (
         summarize.resolve_opencode_model("glm", "low")
         == "opencode-go/glm-5.3-flash#low"
@@ -177,7 +218,7 @@ def test_opencode_restricts_to_two_configured_models() -> None:
     )
 
 
-def test_discover_cli_models_includes_agy_and_two_opencode_models(
+def test_discover_cli_models_includes_agy_and_three_opencode_models(
     tmp_path: Path, monkeypatch
 ) -> None:
     monkeypatch.setattr(
@@ -202,13 +243,38 @@ def test_discover_cli_models_includes_agy_and_two_opencode_models(
         "gemini-3.8-flash",
     ]
     assert clis["gemini"]["hidden"] is True
+    assert clis["opencode"]["defaultModel"] == "opencode-go/deepseek-v4.1-flash"
+    assert clis["opencode"]["heavyModel"] == "opencode-go/deepseek-v4.1-flash"
     assert clis["opencode"]["efforts"] == ["low", "high", "max"]
     assert clis["opencode"]["defaultEffort"] == "max"
     assert [m["id"] for m in clis["opencode"]["models"]] == [
         "opencode-go/deepseek-v4.1-flash",
         "opencode-go/glm-5.3-flash",
+        "opencode-go/kimi-k3.2-flash",
     ]
     assert [m["id"] for m in clis["lms"]["models"]] == ["qwen3-8b"]
+
+
+def test_resolve_cli_binary_prefers_root_opencode_desktop_cli(
+    tmp_path: Path, monkeypatch
+) -> None:
+    local_dir = tmp_path / "local"
+    appdata_dir = tmp_path / "roaming"
+    root_cli = local_dir / "Programs" / "ai.opencode.desktop" / "opencode-cli.exe"
+    resources_cli = root_cli.parent / "resources" / "opencode-cli.exe"
+    resources_cli.parent.mkdir(parents=True, exist_ok=True)
+    root_cli.write_bytes(b"")
+    resources_cli.write_bytes(b"")
+
+    monkeypatch.delenv("OPENCODE_CLI_BIN", raising=False)
+    monkeypatch.delenv("OPENCODE_MCP_BIN", raising=False)
+    monkeypatch.setenv("LOCALAPPDATA", str(local_dir))
+    monkeypatch.setenv("APPDATA", str(appdata_dir))
+
+    assert summarize.resolve_cli_binary("opencode") == [str(root_cli)]
+
+    root_cli.unlink()
+    assert summarize.resolve_cli_binary("opencode") == [str(resources_cli)]
 
 
 def test_call_cli_passes_provider_model_and_effort_flags(monkeypatch) -> None:
@@ -275,3 +341,15 @@ def test_call_cli_passes_provider_model_and_effort_flags(monkeypatch) -> None:
 
     txt, mod = summarize.call_cli("opencode", "hi", model="glm", effort="high")
     assert "-m" in calls[-1] and "opencode-go/glm-5.3-flash#high" in calls[-1]
+
+    txt, mod = summarize.call_cli("opencode", "hi", model="kimi")
+    assert "-m" in calls[-1] and "opencode-go/kimi-k3.2-flash#high" in calls[-1]
+
+    txt, mod = summarize.call_cli("opencode", "hi", model="kimi", effort="medium")
+    assert "-m" in calls[-1] and "opencode-go/kimi-k3.2-flash#high" in calls[-1]
+
+    txt, mod = summarize.call_cli("opencode", "hi", model="kimi", effort="low")
+    assert "-m" in calls[-1] and "opencode-go/kimi-k3.2-flash#low" in calls[-1]
+
+    txt, mod = summarize.call_cli("opencode", "hi", model="kimi", effort="max")
+    assert "-m" in calls[-1] and "opencode-go/kimi-k3.2-flash#max" in calls[-1]

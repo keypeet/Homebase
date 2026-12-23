@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Globe, Loader2, Lock, Send, ShieldAlert, Sparkles, X } from 'lucide-react';
 import {
+  getDefaultEffortForModel,
   getDefaultEffortForProvider,
   getDefaultModelForRole,
   getProviderModels,
@@ -118,7 +119,8 @@ export function AssistantDrawer({ open, onClose, onOpenNoteByPath }: AssistantDr
               const nextEffort = getDefaultEffortForProvider(
                 nextProvider,
                 assistantCfg?.effort,
-                cliCache
+                cliCache,
+                nextModel
               );
               setProvider(nextProvider);
               setModel(nextModel);
@@ -146,13 +148,21 @@ export function AssistantDrawer({ open, onClose, onOpenNoteByPath }: AssistantDr
             value={selectedModel}
             onChange={(e) => {
               const nextModel = e.target.value;
+              const modelEffort = getDefaultEffortForModel(provider, nextModel, cliCache);
               setModel(nextModel);
               void patchBackendSettings({
                 aiDefaults: {
                   assistant: {
                     provider,
                     model: nextModel,
-                    effort: getDefaultEffortForProvider(provider, assistantCfg?.effort, cliCache)
+                    effort:
+                      modelEffort ??
+                      getDefaultEffortForProvider(
+                        provider,
+                        assistantCfg?.effort,
+                        cliCache,
+                        nextModel
+                      )
                   }
                 }
               });

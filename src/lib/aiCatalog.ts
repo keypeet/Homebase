@@ -103,7 +103,8 @@ export const AI_PROVIDER_CATALOG: AiProviderCatalogEntry[] = [
     defaultEffort: 'max',
     models: [
       { id: 'opencode-go/deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash (หลัก)', tier: 'balanced' },
-      { id: 'opencode-go/glm-5.3-flash', label: 'GLM 5.3 Flash (คู่เทียบ)', tier: 'balanced' }
+      { id: 'opencode-go/glm-5.3-flash', label: 'GLM 5.3 Flash (คู่เทียบ)', tier: 'balanced' },
+      { id: 'opencode-go/kimi-k3.2-flash', label: 'Kimi K3.2 Flash (สรุป/รีวิว แนะนำ #high)', tier: 'balanced' }
     ]
   },
   {
@@ -122,6 +123,11 @@ export const AI_PROVIDER_CATALOG: AiProviderCatalogEntry[] = [
 ];
 
 const CATALOG_MAP = new Map(AI_PROVIDER_CATALOG.map((p) => [p.id, p]));
+const OPENCODE_MODEL_DEFAULT_EFFORTS: Record<string, AiEffortLevel> = {
+  'opencode-go/deepseek-v4.1-flash': 'max',
+  'opencode-go/glm-5.3-flash': 'max',
+  'opencode-go/kimi-k3.2-flash': 'high'
+};
 
 function isCompatibleFrontendModel(provider: string, model: string): boolean {
   const m = model.trim().toLowerCase();
@@ -135,7 +141,8 @@ function isCompatibleFrontendModel(provider: string, model: string): boolean {
     const base = m.split('#')[0];
     return (
       base === 'opencode-go/deepseek-v4.1-flash' ||
-      base === 'opencode-go/glm-5.3-flash'
+      base === 'opencode-go/glm-5.3-flash' ||
+      base === 'opencode-go/kimi-k3.2-flash'
     );
   }
   if (provider === 'claude') return m === 'sonnet' || m === 'opus' || m === 'haiku' || m.startsWith('claude');
@@ -230,15 +237,32 @@ export function getProviderEfforts(
   return CATALOG_MAP.get(provider)?.efforts ?? [];
 }
 
+export function getDefaultEffortForModel(
+  provider: string,
+  model?: string,
+  cliCache?: CliCache | null
+): AiEffortLevel | undefined {
+  if (provider !== 'opencode' || !model) return undefined;
+  const efforts = getProviderEfforts(provider, cliCache);
+  const base = model.trim().toLowerCase().split('#')[0];
+  const modelDefault = OPENCODE_MODEL_DEFAULT_EFFORTS[base];
+  return modelDefault && efforts.includes(modelDefault) ? modelDefault : undefined;
+}
+
 export function getDefaultEffortForProvider(
   provider: string,
   currentEffort?: string,
-  cliCache?: CliCache | null
+  cliCache?: CliCache | null,
+  model?: string
 ): AiEffortLevel {
   const efforts = getProviderEfforts(provider, cliCache);
   if (efforts.length === 0) return 'medium';
   if (currentEffort && efforts.includes(currentEffort as AiEffortLevel)) {
     return currentEffort as AiEffortLevel;
+  }
+  const modelDefault = getDefaultEffortForModel(provider, model, cliCache);
+  if (modelDefault) {
+    return modelDefault;
   }
   const defaultEffort = (
     cliCache?.clis?.[provider]?.defaultEffort || CATALOG_MAP.get(provider)?.defaultEffort
