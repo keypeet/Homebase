@@ -104,29 +104,38 @@ def test_summarize_api_enforces_privacy_gate_and_saves_provenance(
 
 
 def test_agy_and_gemini_models_are_strictly_separated() -> None:
+    assert summarize.is_model_compatible("agy", "gemini-helium") is True
+    assert summarize.is_model_compatible("agy", "gemini-helium-high") is True
     assert summarize.is_model_compatible("agy", "gemini-4-neon") is True
+    assert summarize.is_model_compatible("agy", "gemini-4-carbon") is True
     assert summarize.is_model_compatible("agy", "gemini-4-hydrogen-high") is True
-    assert summarize.is_model_compatible("agy", "gemini-3.8-flash") is True
+    assert summarize.is_model_compatible("agy", "gemini-4-argon") is False
+    assert summarize.is_model_compatible("agy", "gemini-3.8-flash") is False
     assert summarize.is_model_compatible("agy", "gemini-2.5-pro") is False
 
     assert summarize.is_model_compatible("gemini", "gemini-2.5-pro") is True
     assert summarize.is_model_compatible("gemini", "gemini-4-neon") is False
 
-    assert summarize.normalize_provider_model("agy", "gemini-2.5-pro") == "gemini-4-hydrogen"
+    assert summarize.is_model_compatible("grok", "grok-4.7") is True
+    assert summarize.is_model_compatible("grok", "grok-4.6") is False
+    assert summarize.normalize_provider_model("grok", "grok-4.6") == "grok-4.7"
+
+    assert summarize.normalize_provider_model("agy", "gemini-2.5-pro") == "gemini-helium"
+    assert summarize.normalize_provider_model("agy", "gemini-4-argon") == "gemini-helium"
     assert (
         summarize.normalize_provider_model("agy", "gemini-2.5-pro", heavy=True)
         == "gemini-4-neon"
     )
     assert summarize.normalize_provider_model("gemini", "gemini-4-neon") == "gemini-2.5-flash"
 
+    assert summarize.resolve_agy_model("gemini-helium", "high") == ("gemini-helium-high", "")
+    assert summarize.resolve_agy_model("gemini-helium", "max") == ("gemini-helium-xhigh", "")
     assert summarize.resolve_agy_model("gemini-4-neon", "xhigh") == ("gemini-4-neon-xhigh", "")
+    assert summarize.resolve_agy_model("gemini-4-carbon", "xhigh") == ("gemini-4-carbon-high", "")
+    assert summarize.resolve_agy_model("gemini-4-carbon-xhigh") == ("gemini-4-carbon-high", "")
     assert summarize.resolve_agy_model("gemini-4-hydrogen-low", "high") == (
         "gemini-4-hydrogen-high",
         "",
-    )
-    assert summarize.resolve_agy_model("gemini-3.8-flash", "medium") == (
-        "gemini-3.8-flash",
-        "medium",
     )
 
 
@@ -235,13 +244,16 @@ def test_discover_cli_models_includes_agy_and_three_opencode_models(
 
     assert "agy" in clis
     assert clis["agy"]["hidden"] is False
+    assert clis["agy"]["defaultModel"] == "gemini-helium"
+    assert clis["agy"]["heavyModel"] == "gemini-4-neon"
+    assert clis["agy"]["efforts"] == ["low", "medium", "high", "xhigh"]
     assert [m["id"] for m in clis["agy"]["models"]] == [
-        "gemini-4-hydrogen",
+        "gemini-helium",
         "gemini-4-neon",
-        "gemini-4-argon",
         "gemini-4-carbon",
-        "gemini-3.8-flash",
+        "gemini-4-hydrogen",
     ]
+    assert [m["id"] for m in clis["grok"]["models"]] == ["grok-4.7"]
     assert clis["gemini"]["hidden"] is True
     assert clis["opencode"]["defaultModel"] == "opencode-go/deepseek-v4.1-flash"
     assert clis["opencode"]["heavyModel"] == "opencode-go/deepseek-v4.1-flash"

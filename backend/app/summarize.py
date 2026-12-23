@@ -26,6 +26,13 @@ LMSTUDIO_CHAT_URL = (
 EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
 EFFORT_SUFFIXES = tuple(f"-{e}" for e in EFFORT_LEVELS)
 
+AGY_MODEL_EFFORTS: dict[str, tuple[str, ...]] = {
+    "gemini-helium": ("low", "medium", "high", "xhigh"),
+    "gemini-4-neon": ("low", "medium", "high", "xhigh"),
+    "gemini-4-carbon": ("low", "medium", "high"),
+    "gemini-4-hydrogen": ("low", "medium", "high", "xhigh"),
+}
+
 OPENCODE_EFFORTS = ("low", "high", "max")
 OPENCODE_DEFAULT_EFFORT = "max"
 OPENCODE_ALLOWED_MODELS = (
@@ -61,14 +68,14 @@ PROVIDER_CATALOG: dict[str, dict] = {
     "agy": {
         "label": "Antigravity (Gemini 4)",
         "type": "cloud",
-        "defaultModel": "gemini-4-hydrogen",
+        "defaultModel": "gemini-helium",
         "heavyModel": "gemini-4-neon",
-        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "efforts": ["low", "medium", "high", "xhigh"],
         "hidden": False,
         "models": [
             {
-                "id": "gemini-4-hydrogen",
-                "label": "gemini-4-hydrogen (สมดุล — แนะนำงานทั่วไป)",
+                "id": "gemini-helium",
+                "label": "gemini-helium (เร็ว/สมดุล — แนะนำงานทั่วไป)",
                 "tier": "balanced",
             },
             {
@@ -77,19 +84,14 @@ PROVIDER_CATALOG: dict[str, dict] = {
                 "tier": "smart",
             },
             {
-                "id": "gemini-4-argon",
-                "label": "gemini-4-argon (ระดับสูง)",
-                "tier": "high",
-            },
-            {
                 "id": "gemini-4-carbon",
-                "label": "gemini-4-carbon (ระดับสูง)",
+                "label": "gemini-4-carbon (ระดับสูง — สูงสุด High)",
                 "tier": "high",
             },
             {
-                "id": "gemini-3.8-flash",
-                "label": "gemini-3.8-flash (เร็ว ประหยัด)",
-                "tier": "fast",
+                "id": "gemini-4-hydrogen",
+                "label": "gemini-4-hydrogen (รุ่นก่อน Helium — สำรอง)",
+                "tier": "balanced",
             },
         ],
     },
@@ -166,11 +168,6 @@ PROVIDER_CATALOG: dict[str, dict] = {
                 "label": "grok-4.7 (ฉลาดสูงสุด — ค่าเริ่มต้น)",
                 "tier": "smart",
             },
-            {
-                "id": "grok-4.6",
-                "label": "grok-4.6 (รุ่นก่อนหน้า)",
-                "tier": "balanced",
-            },
         ],
     },
     "opencode": {
@@ -245,13 +242,21 @@ def strip_effort_suffix(model: str) -> str:
 
 def resolve_agy_model(model: str, effort: str | None = None) -> tuple[str, str]:
     """Map an agy model and effort into (resolved_model, cli_effort_flag)."""
-    cleaned = (model or "").strip() or "gemini-4-hydrogen"
+    cleaned = (model or "").strip() or "gemini-helium"
     ef = (effort or "").strip().lower()
+    base = strip_effort_suffix(cleaned)
+    allowed = AGY_MODEL_EFFORTS.get(base)
+    if allowed is not None:
+        if ef in EFFORT_LEVELS:
+            picked = ef if ef in allowed else allowed[-1]
+            return (f"{base}-{picked}", "")
+        if cleaned.endswith(EFFORT_SUFFIXES):
+            suffix = cleaned[len(base) + 1 :]
+            picked = suffix if suffix in allowed else allowed[-1]
+            return (f"{base}-{picked}", "")
+        return (cleaned, "")
     if cleaned.endswith(EFFORT_SUFFIXES):
-        base = strip_effort_suffix(cleaned)
         return (f"{base}-{ef}", "") if ef in EFFORT_LEVELS else (cleaned, "")
-    if cleaned.startswith("gemini-4-"):
-        return (f"{cleaned}-{ef}", "") if ef in EFFORT_LEVELS else (cleaned, "")
     return (cleaned, ef if ef in EFFORT_LEVELS else "")
 
 
@@ -286,7 +291,7 @@ def is_model_compatible(provider: str, model: str) -> bool:
         return False
     if key == "agy":
         base = strip_effort_suffix(m)
-        return base.startswith("gemini-4-") or base == "gemini-3.8-flash"
+        return base in AGY_MODEL_EFFORTS
     if key == "gemini":
         return m.startswith("gemini-2.5-")
     if key == "opencode":
@@ -297,7 +302,7 @@ def is_model_compatible(provider: str, model: str) -> bool:
     if key == "codex":
         return m.startswith(("gpt", "o1", "o3", "o4")) or "codex" in m
     if key == "grok":
-        return m.startswith("grok")
+        return m == "grok-4.7"
     if key == "lms":
         return True
     return False

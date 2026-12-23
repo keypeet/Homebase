@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   getDefaultEffortForModel,
   getDefaultEffortForProvider,
+  getDefaultModelForRole,
   getProviderEfforts,
   getProviderModels
 } from './aiCatalog';
@@ -79,5 +80,30 @@ describe('aiCatalog OpenCode effort options', () => {
       'opencode-go/glm-5.3-flash',
       'opencode-go/kimi-k3.2-flash'
     ]);
+  });
+});
+
+describe('aiCatalog agy and grok models', () => {
+  it('matches active agy Gemini models without max effort and defaults to gemini-helium', () => {
+    expect(getDefaultModelForRole('agy', 'assistant')).toBe('gemini-helium');
+    expect(getDefaultModelForRole('agy', 'meetings')).toBe('gemini-4-neon');
+    expect(getProviderEfforts('agy')).toEqual(['low', 'medium', 'high', 'xhigh']);
+    expect(getProviderModels('agy').map((m) => m.id)).toEqual([
+      'gemini-helium',
+      'gemini-4-neon',
+      'gemini-4-carbon',
+      'gemini-4-hydrogen'
+    ]);
+    expect(getProviderModels('agy', null, 'gemini-4-argon').map((m) => m.id)).not.toContain(
+      'gemini-4-argon'
+    );
+    expect(getProviderModels('agy', null, 'gemini-3.8-flash').map((m) => m.id)).not.toContain(
+      'gemini-3.8-flash'
+    );
+  });
+
+  it('keeps only grok-4.7 for grok and rejects grok-4.6', () => {
+    expect(getProviderModels('grok').map((m) => m.id)).toEqual(['grok-4.7']);
+    expect(getProviderModels('grok', null, 'grok-4.6').map((m) => m.id)).toEqual(['grok-4.7']);
   });
 });

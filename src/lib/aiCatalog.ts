@@ -42,15 +42,14 @@ export const AI_PROVIDER_CATALOG: AiProviderCatalogEntry[] = [
     id: 'agy',
     label: 'Antigravity (Gemini 4)',
     type: 'cloud',
-    defaultModel: 'gemini-4-hydrogen',
+    defaultModel: 'gemini-helium',
     heavyModel: 'gemini-4-neon',
-    efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    efforts: ['low', 'medium', 'high', 'xhigh'],
     models: [
-      { id: 'gemini-4-hydrogen', label: 'gemini-4-hydrogen (สมดุล — แนะนำงานทั่วไป)', tier: 'balanced' },
+      { id: 'gemini-helium', label: 'gemini-helium (เร็ว/สมดุล — แนะนำงานทั่วไป)', tier: 'balanced' },
       { id: 'gemini-4-neon', label: 'gemini-4-neon (ฉลาดสูง — แนะนำสรุป/วิเคราะห์)', tier: 'smart' },
-      { id: 'gemini-4-argon', label: 'gemini-4-argon (ระดับสูง)', tier: 'high' },
-      { id: 'gemini-4-carbon', label: 'gemini-4-carbon (ระดับสูง)', tier: 'high' },
-      { id: 'gemini-3.8-flash', label: 'gemini-3.8-flash (เร็ว ประหยัด)', tier: 'fast' }
+      { id: 'gemini-4-carbon', label: 'gemini-4-carbon (ระดับสูง — สูงสุด High)', tier: 'high' },
+      { id: 'gemini-4-hydrogen', label: 'gemini-4-hydrogen (รุ่นก่อน Helium — สำรอง)', tier: 'balanced' }
     ]
   },
   {
@@ -89,8 +88,7 @@ export const AI_PROVIDER_CATALOG: AiProviderCatalogEntry[] = [
     heavyModel: 'grok-4.7',
     efforts: ['low', 'medium', 'high', 'xhigh'],
     models: [
-      { id: 'grok-4.7', label: 'grok-4.7 (ฉลาดสูงสุด — ค่าเริ่มต้น)', tier: 'smart' },
-      { id: 'grok-4.6', label: 'grok-4.6 (รุ่นก่อนหน้า)', tier: 'balanced' }
+      { id: 'grok-4.7', label: 'grok-4.7 (ฉลาดสูงสุด — ค่าเริ่มต้น)', tier: 'smart' }
     ]
   },
   {
@@ -134,7 +132,12 @@ function isCompatibleFrontendModel(provider: string, model: string): boolean {
   if (!m) return provider === 'lms';
   if (provider === 'agy') {
     const base = m.replace(/-(low|medium|high|xhigh|max)$/, '');
-    return base.startsWith('gemini-4-') || base === 'gemini-3.8-flash';
+    return (
+      base === 'gemini-helium' ||
+      base === 'gemini-4-neon' ||
+      base === 'gemini-4-carbon' ||
+      base === 'gemini-4-hydrogen'
+    );
   }
   if (provider === 'gemini') return m.startsWith('gemini-2.5-');
   if (provider === 'opencode') {
@@ -147,7 +150,7 @@ function isCompatibleFrontendModel(provider: string, model: string): boolean {
   }
   if (provider === 'claude') return m === 'sonnet' || m === 'opus' || m === 'haiku' || m.startsWith('claude');
   if (provider === 'codex') return /^(gpt|o1|o3|o4)/.test(m) || m.includes('codex');
-  if (provider === 'grok') return m.startsWith('grok');
+  if (provider === 'grok') return m === 'grok-4.7';
   return true;
 }
 
